@@ -63,17 +63,76 @@ const hangFrom = (root, len, k = 1) => (v) => Math.min(1, v.distanceTo(root) / l
 const hemFlex = (hemY, s, k = 0.35) => (v) => sm((hemY + 0.38) * s, hemY * s, v.y) * k;
 
 // ---------------------------------------------------------------- 头部
+// Sculpt in unit head space so the socket and jaw follow the atlas UVs.
+function buildCorpseHead(rb, P, look) {
+  const c = P.headC, r = P.headR;
+  const face = new THREE.SphereGeometry(1, 44, 34, 0, Math.PI);
+  const pos = face.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i), u = Math.abs(x);
+    const bulge = (a, b, w, h) => Math.exp(-(((u-a)/w)**2 + ((y-b)/h)**2));
+    const depth = 0.1 * bulge(.39,.21 + .12*u,.35,.105)
+      - .165 * bulge(.37,.04,.235,.145)
+      + .105 * bulge(.58,-.15,.22,.115)
+      - .16 * bulge(.56,-.39,.19,.2)
+      + .088 * bulge(0,-.18,.13,.31)
+      + .055 * bulge(0,-.28,.19,.075)
+      + .065 * bulge(0,-.48,.36,.15)
+      + .12 * bulge(0,-.8,.34,.15);
+    pos.setXYZ(i, x * (1 - .16 * sm(.12,.76,-y)), y, z * (1 + depth));
+  }
+  face.computeVertexNormals();
+  const back = new THREE.SphereGeometry(1, 16, 34, Math.PI, Math.PI);
+  const bp = back.attributes.position;
+  for (let i = 0; i < bp.count; i++) bp.setX(i, bp.getX(i) * (1 - .16 * sm(.12,.76,-bp.getY(i))));
+  back.computeVertexNormals();
+  for (const g of [face, back]) {
+    place(g, c.toArray(), [0,0,0], r.toArray());
+    rb.add(g, { bone: 'head', surface: 'skin', color: look.skin, decal: g === face ? REGION.face(look.face) : null, rough: .74 });
+  }
+  const detail = (geo, x, y, z, scale, color, rot = [0,0,0], emis = 0) => {
+    place(geo, [c.x+x*r.x, c.y+y*r.y, c.z+z*r.z], rot, scale);
+    rb.add(geo, { bone: 'head', color, rough: .36, emis });
+  };
+  detail(sphere(1,16,8), 0,-.565,.856,[.026,.009,.006],0x200f16,[.48,0,.04]);
+  for (const d of [-1,1]) {
+    const tilt = [0,d*.39,d*.14];
+    detail(sphere(1,20,12), d*.37,.044,.814,[.012,d > 0 ? .0052 : .0046,.010],0xb8bba6,tilt,.13);
+    for (const sign of [-1,1]) {
+      const curve = [];
+      for (let k=0;k<=10;k++) {
+        const t = (k-5)/5, h = Math.sqrt(1-t*t);
+        curve.push(V(c.x+d*(r.x*.37+t*.012),
+          c.y+r.y*.044 + .0014*t + sign*.0048*h, c.z+r.z*.814-.0042*t+.006*h));
+      }
+      rb.add(limb(curve,curve.map((_,k)=>.00075+.0011*Math.sin(k*Math.PI/10)),7),
+        {bone:'head',surface:'skin',color:shade(look.skin,sign > 0 ? .29 : .48),rough:.58});
+    }
+    detail(sphere(1,10,6), d*.398,.053,.91,[.0027,.0026,.00085],look.eyeGlow || 0x615c4c,tilt,look.eyeGlow ? 3.5 : 0);
+    const fang = loft([V(d*.016,-.057,.082),V(d*.016,-.062,.085),V(d*.015,-.069,.085),
+      V(d*.013,d > 0 ? -.079 : -.076,.082)], [.0044,.0045,.0029,.00025],{seg:13,capStart:true});
+    detail(fang,0,0,0,[1,1,1],0xb4a078);
+    for (let j=0; j<2; j++) {
+      detail(sphere(1,12,8),d*(.045+j*.08),-.53,.907-j*.008,[.0033,.0046,.0025],0xab9977);
+    }
+  }
+}
+
 function buildHead(rb, P, look) {
   const c = P.headC, r = P.headR, s = P.s;
   const skin = look.skin;
-  // 颅骨
-  rb.add(place(sphere(1, 24, 18), [c.x, c.y, c.z], [0, 0, 0], [r.x, r.y, r.z]), { bone: 'head', color: skin, rough: 0.62 });
-  // 面壳（贴花）
-  const f = new THREE.SphereGeometry(1, 30, 22, 0, Math.PI, 0, Math.PI);
-  place(f, [c.x, c.y, c.z], [0, 0, 0], [r.x * 1.012, r.y * 1.012, r.z * 1.012]);
-  rb.add(f, { bone: 'head', color: skin, decal: REGION.face(look.face), rough: 0.6 });
+  const corpse = look.face === FACE.jiangshi;
+  if (corpse) buildCorpseHead(rb, P, look);
+  else {
+    // 颅骨
+    rb.add(place(sphere(1, 24, 18), [c.x, c.y, c.z], [0, 0, 0], [r.x, r.y, r.z]), { bone: 'head', color: skin, rough: 0.62 });
+    // 面壳（贴花）
+    const f = new THREE.SphereGeometry(1, 30, 22, 0, Math.PI, 0, Math.PI);
+    place(f, [c.x, c.y, c.z], [0, 0, 0], [r.x * 1.012, r.y * 1.012, r.z * 1.012]);
+    rb.add(f, { bone: 'head', color: skin, decal: REGION.face(look.face), rough: 0.6 });
+  }
   // 鼻
-  if (look.nose !== false) {
+  if (!corpse && look.nose !== false) {
     const nz = c.z + r.z * 0.93;
     rb.add(limb([V(0, c.y + r.y * 0.05, nz - 0.004 * s), V(0, c.y - r.y * 0.2, nz + 0.012 * s), V(0, c.y - r.y * 0.3, nz + 0.014 * s)],
       [0.009 * s, 0.013 * s, 0.014 * s], 8), { bone: 'head', color: shade(skin, 0.96), rough: 0.6 });
@@ -85,9 +144,10 @@ function buildHead(rb, P, look) {
       const g = pointy
         ? place(cone(0.03 * s, 0.11 * s, 6), [c.x + sd * r.x * 1.05, c.y + 0.02 * s, c.z - 0.01 * s], [0, 0, -sd * 1.1], [0.5, 1, 1])
         : place(sphere(1, 10, 8), [c.x + sd * r.x * 0.98, c.y - 0.005 * s, c.z - 0.005 * s], [0, 0, 0], [0.012 * s, 0.03 * s, 0.022 * s]);
-      rb.add(g, { bone: 'head', color: shade(skin, 0.92), rough: 0.65 });
+      rb.add(g, { bone: 'head', surface: corpse ? 'skin' : null, color: shade(skin, 0.92), rough: 0.65 });
     }
   }
+  if (corpse) return;
   // 眼（发光或眼窝深陷）
   if (look.eyeGlow) {
     for (const sd of [1, -1]) {
@@ -138,12 +198,22 @@ function buildQingHat(rb, P, { color = 0x141416, brim = 0x1d1d20, finial = 0xc03
   return y0;
 }
 
-function buildTalisman(rb, P, { len = 0.125, width = 0.052 } = {}) {
+function buildTalisman(rb, P, { len = 0.125, width = 0.052, worn = false } = {}) {
   const c = P.headC, s = P.s;
   const top = c.y + P.headR.y * 0.5;
   const g = curvedPlane(width * s, len * s, 0.05 * s, 4, 10);
+  if (worn) {
+    const p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const t = 1 - g.attributes.uv.getY(i);
+      p.setX(i, p.getX(i) + .014 * t*t*s);
+      if (t === 1) p.setY(i, p.getY(i) + .005*s*Math.sin(i*8));
+      p.setZ(i, p.getZ(i)*.45 + .0015*s*Math.sin(t*13+i%5));
+    }
+    g.computeVertexNormals();
+  }
   place(g, [c.x, top - len * s / 2, c.z + P.headR.z * 1.08]);
-  rb.add(g, { bone: 'head', decal: REGION.talisman, color: 0xffffff, rough: 0.9, flex: hang(top, len * s, 0.9) });
+  rb.add(g, { bone: 'head', decal: REGION.talisman, color: worn ? 0xdfbb82 : 0xffffff, rough: 0.9, flex: hang(top, len * s, 0.9) });
 }
 
 function buildQueue(rb, P, color = 0x121212) {
@@ -189,11 +259,11 @@ const torsoWeights = (s) => (v) => {
 const TORSO_PROF = [[0.158, 0.9], [0.16, 1.0], [0.165, 1.12], [0.182, 1.26], [0.196, 1.36], [0.19, 1.42], [0.15, 1.47], [0.08, 1.5], [0.062, 1.51]];
 
 // 上身袍（车削椭圆）
-function buildTorso(rb, P, { color, sz = 0.66, bulk = 1, pat = 0.85, rough = 0.85, colorFn } = {}) {
+function buildTorso(rb, P, { color, sz = 0.66, bulk = 1, pat = 0.85, rough = 0.85, colorFn, surface } = {}) {
   const s = P.s;
   const prof = TORSO_PROF.map(([r, y]) => [r * s * bulk, y * s]);
-  const g = lathe(prof, 28, 1, sz);
-  rb.add(g, { weights: torsoWeights(s), color, pat, rough, uvScale: [3, 2], colorFn });
+  const g = lathe(prof, surface ? 48 : 28, 1, sz);
+  rb.add(g, { weights: torsoWeights(s), color, pat, rough, uvScale: [3, 2], surface, colorFn });
   return prof;
 }
 
@@ -207,11 +277,28 @@ function buildTorsoShell(rb, P, { y0 = 1.0, y1 = 1.42, bulk = 1, sz = 0.66, grow
 }
 
 // 下摆（裙袍），腿部跟随
-function buildSkirt(rb, P, { color, hemY = 0.3, topY = 1.02, rTop = 0.165, rHem = 0.3, sz = 0.74, pat = 0.85, rough = 0.85, legFollow = 0.8, open = true, darkHem = 0.75 } = {}) {
+// The lining and embroidery share the same rings so folds stay aligned in motion.
+function foldedRobe(profile, sz) {
+  const g = lathe(profile, 56, 1, sz);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const a = Math.atan2(x, z / sz);
+    const t = sm(1.02, .3, y);
+    const phase = a * 11 + .7 * Math.sin(3*a + y*4) + y;
+    const k = 1 + (.018 + .044*t) * (Math.cos(phase) + .36*Math.sin(17*a-y*3));
+    const edge = .018*Math.sin(5*a) + .013*Math.cos(13*a) + .008*Math.sin(21*a);
+    p.setXYZ(i, x*k, y + t*t*edge, z*k);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+function buildSkirt(rb, P, { color, hemY = 0.3, topY = 1.02, rTop = 0.165, rHem = 0.3, sz = 0.74, pat = 0.85, rough = 0.85, legFollow = 0.8, open = true, worn = false, darkHem = 0.75 } = {}) {
   const s = P.s;
   const prof = [[rHem, hemY], [rHem * 0.9, hemY + 0.2], [mix(rHem, rTop, 0.62), mix(hemY, topY, 0.55)], [rTop * 1.04, topY - 0.08], [rTop, topY]]
     .map(([r, y]) => [r * s, y * s]);
-  const g = lathe(prof, 32, 1, sz);
+  const g = worn ? foldedRobe(prof, sz) : lathe(prof, 32, 1, sz);
   const base = new THREE.Color(color);
   rb.add(g, {
     weights: (v) => {
@@ -220,29 +307,35 @@ function buildSkirt(rb, P, { color, hemY = 0.3, topY = 1.02, rTop = 0.165, rHem 
       return [['hips', 1 - d], ['thigh_L', d * side], ['thigh_R', d * (1 - side)]];
     },
     colorFn: (v, c) => c.copy(base).multiplyScalar(mix(darkHem, 1, sm(hemY * s, (hemY + 0.5) * s, v.y))),
-    pat, rough, uvScale: [4, 3], flex: hemFlex(hemY, s),
+    surface: worn ? 'cloth' : null, pat: worn ? .48 : pat, rough, uvScale: [4, 3], flex: hemFlex(hemY, s),
   });
   return prof;
 }
 
-function buildHemBand(rb, P, prof, { from, to, sz = 0.74, color = 0xffffff, region = REGION.waves, rough = 0.6, metal = 0.1, legFollow = 0.8, topY = 1.02, hemY = from } = {}) {
+function buildHemBand(rb, P, prof, { from, to, sz = 0.74, color = 0xffffff, region = REGION.waves, rough = 0.6, metal = 0.1, legFollow = 0.8, topY = 1.02, hemY = from, worn = false } = {}) {
   const s = P.s;
   const ys = [];
   for (let i = 0; i <= 4; i++) ys.push(mix(from * s, to * s, i / 4));
   const bandProf = ys.map((y) => [profileR(prof, y) * 1.012, y]);
-  const g = lathe(bandProf, 40, 1, sz);
+  const g = worn ? foldedRobe(bandProf, sz) : lathe(bandProf, 40, 1, sz);
+  const dye = new THREE.Color(color);
   rb.add(g, {
     weights: (v) => {
       const d = sm(topY * s - 0.05 * s, from * s, v.y) * legFollow;
       const side = sm(-0.06 * s, 0.06 * s, v.x);
       return [['hips', 1 - d], ['thigh_L', d * side], ['thigh_R', d * (1 - side)]];
     },
-    decal: region, color, rough, metal, flex: hemFlex(hemY, s),
+    colorFn: worn ? (v, c) => {
+      const a = Math.atan2(v.x, v.z / sz);
+      const tide = .39 + .042*Math.sin(8*a) + .027*Math.cos(19*a);
+      c.copy(dye).multiplyScalar(.18 + .59*sm(tide-.09, tide+.12, v.y));
+    } : undefined,
+    surface: worn ? 'cloth' : null, decal: region, color, rough, metal, flex: hemFlex(hemY, s),
   });
 }
 
 // 宽袖（开口）
-function buildSleeves(rb, P, { color, rWrist = 0.1, rShoulder = 0.068, cuff = true, cuffColor = 0xffffff, pat = 0.85, extraLen = 0, cuffRegion = REGION.cuff, tatter = 0 } = {}) {
+function buildSleeves(rb, P, { color, rWrist = 0.1, rShoulder = 0.068, cuff = true, cuffColor = 0xffffff, pat = 0.85, extraLen = 0, cuffRegion = REGION.cuff, lined = false, tatter = 0 } = {}) {
   const s = P.s;
   rb.mirror((sd) => {
     const { a, e, w } = armPts(P, sd);
@@ -250,13 +343,58 @@ function buildSleeves(rb, P, { color, rWrist = 0.1, rShoulder = 0.068, cuff = tr
     const end = w.clone().addScaledVector(df, (0.045 + extraLen) * s);
     const pts = [a.clone().addScaledVector(du, -0.04 * s), a.clone().addScaledVector(du, 0.03 * s), a.clone().lerp(e, 0.55), e.clone(), e.clone().lerp(end, 0.55), end];
     const radii = [rShoulder * 0.85, rShoulder, rShoulder * 1.02, mix(rShoulder, rWrist, 0.45), mix(rShoulder, rWrist, 0.8), rWrist].map((r) => r * s);
-    const parts = [[loft(pts, radii, { seg: 16 }), { chain: armChain(P, sd), color, pat, rough: 0.85, uvScale: [2, 2] }]];
-    if (cuff) {
-      const c0 = end.clone().addScaledVector(df, -0.075 * s);
-      parts.push([loft([c0, end.clone().addScaledVector(df, 0.004 * s)], [radii[5] * 0.93 * 1.03, radii[5] * 1.03], { seg: 20 }),
-        { chain: armChain(P, sd), decal: cuffRegion, color: cuffColor, rough: 0.6, metal: 0.1 }]);
+    const chain = armChain(P, sd);
+    const parts = [];
+    if (lined) {
+      // The local +Z axis hangs down when the arms reach forward.
+      const segments = 40;
+      const cloth = (rings, widths, fullness) => {
+        const centers = rings.map((v,i) => v.clone().add(V(0,0,.033*s*fullness[i])));
+        const cross = widths.map((r,i) => [r*(1-.18*fullness[i]), r*(1+.34*fullness[i])]);
+        const g = loft(centers, cross, { seg: segments, radialOffset: (i,j,a) =>
+          1 + .042*Math.cos(7*a+.7*fullness[i]) + .04*Math.sin(4*a+sd) });
+        if (rings.length === 2) {
+          const pos = g.attributes.position;
+          for (let j = 0; j <= 24; j++) {
+            const i = segments+1+j, a = j*2*Math.PI/segments;
+            const tear = tatter * s * (.18+.82*Math.pow(Math.max(0, Math.sin(7*a+sd)),4));
+            pos.setXYZ(i, pos.getX(i)+df.x*tear, pos.getY(i)+df.y*tear, pos.getZ(i)+df.z*tear);
+          }
+        }
+        g.computeVertexNormals();
+        return g;
+      };
+      const near = end.clone().addScaledVector(df, -.086*s);
+      const lip = end.clone().addScaledVector(df, .004*s);
+      const shell = cloth([...pts.slice(0,5),near], [...radii.slice(0,5),rWrist*.96*s], [0,0,.12,.38,.72,.92]);
+      const trim = cloth([near,lip], [rWrist*.96*s,rWrist*s], [.92,1]);
+      const lining = cloth([lip,end,end.clone().addScaledVector(df,-.086*s)], [rWrist*s,rWrist*.88*s,.032*s], [1,.93,0]);
+      // Adjacent lofts use different local frames. Stitch the boundary positions
+      // before skinning, preserving the separate fabric and embroidery UVs.
+      const stitch = (from,to) => {
+        const a = from.attributes.position, b = to.attributes.position;
+        for (let j=0;j<=segments;j++) b.copyAt(j,a,a.count-segments-1+j);
+        to.computeVertexNormals();
+      };
+      stitch(shell, trim);
+      // The lining runs back up the sleeve and its local binormal is reversed.
+      const inner = lining.attributes.position;
+      for (let j=0;j<=segments;j++) inner.copyAt(j,trim.attributes.position,2*segments+1-j);
+      lining.computeVertexNormals();
+      parts.push([shell, { chain, surface: 'cloth', color, pat: .46, rough: .92, uvScale: [2,2] }],
+        [trim, { chain, surface: 'cloth', decal: REGION.frayedCuff, color: cuffColor, rough: .78 }],
+        [lining, { chain, color: shade(color,.13), rough: .98 }]);
+      const cap = place(sphere(1,20,14),a.toArray(),[0,0,0],[.063,.059,.069]);
+      parts.push([cap, {chain,surface:'cloth',color,pat:.46,rough:.9}]);
+    } else {
+      parts.push([loft(pts, radii, { seg: 16 }), { chain, color, pat, rough: .85, uvScale: [2,2] }]);
+      if (cuff) {
+        const c0 = end.clone().addScaledVector(df, -.075*s);
+        parts.push([loft([c0, end.clone().addScaledVector(df, .004*s)], [radii[5]*.93*1.03,radii[5]*1.03], { seg: 20 }),
+          { chain, decal: cuffRegion, color: cuffColor, rough: .6, metal: .1 }]);
+      }
     }
-    if (tatter) {
+    if (tatter && !lined) {
       const tg = tatters(radii[5] / s, 0, 9, 0.04, tatter, 0.02, 1, 1, 7 + sd * 3, 0.2);
       tg.scale(s, s, s);
       // 朝向：沿前臂方向
@@ -276,6 +414,87 @@ function buildBareArms(rb, P, { color, r = [0.045, 0.038, 0.032] }) {
     const { a, e, w } = armPts(P, sd);
     return [limb([a.clone().add(V(-0.02 * sd * s, 0.01 * s, 0)), e, w], r.map((x) => x * s), 10), { chain: armChain(P, sd), color, rough: 0.6 }];
   });
+}
+
+function buildCorpseHands(rb, P, look) {
+  for (const side of [-1,1]) {
+    const { e,w } = armPts(P,side);
+    const bone = 'hand_' + sd2S(side);
+    const rot = [0,0,Math.atan2(w.x-e.x,e.y-w.y)];
+    const skin = new THREE.Color(look.skin);
+    const add = (g, shadeK=1) => {
+      rb.add(place(g,w.toArray(),rot), {
+        bone, surface: 'skin', rough: .64,
+        colorFn: (v,c) => c.copy(skin).multiplyScalar(shadeK).lerp(
+          bruised, .72*sm(.064,.158,w.y-v.y)),
+      });
+    };
+    const bruised = new THREE.Color(0x51313a);
+    // Flattened palm with a broad metacarpal arch and a narrow wrist.
+    add(limb([V(0,.044,0),V(0,0,0),V(0,-.038,0),V(0,-.072,0),V(0,-.085,.002)],
+      [[.022,.028],[.017,.026],[.018,.038],[.016,.043],[.011,.036]],16));
+    const nail = (tip, dir, len, radius) => {
+      const start = tip.clone().add(V(side*radius*.68,.004,0));
+      const points = [0,.24,.63,1].map(t => start.clone().addScaledVector(dir,len*t)
+        .add(V(-side*len*.29*t*t,0,0)));
+      const g = loft(points, [[.0015,radius*.7],[.003,radius*.85],[.0024,radius*.53],[.00035,.0004]], {seg:10,capStart:true});
+      const dirty = new THREE.Color(look.clawColor).multiplyScalar(.24);
+      const root = new THREE.Color(0x846e56);
+      rb.add(place(g,w.toArray(),rot), { bone, rough:.32,
+        colorFn: (v,c) => c.copy(root).lerp(dirty,sm(0,len*.76,points[0].y+w.y-v.y)) });
+    };
+    for (let j=0;j<4;j++) {
+      const z = (j-1.5)*.020;
+      const length = [.059,.077,.084,.073][j];
+      const base = V(-side*.003,-.076+.006*Math.abs(j-1.7),z);
+      const pts = [base];
+      for (const [k,f] of [.45,.31,.24].entries()) {
+        const a = [.09,.48,.88][k] + .12*Math.cos(j*2+side);
+        pts.push(pts[k].clone().addScaledVector(V(-side*Math.sin(a),-Math.cos(a),z*4.8),length*f));
+      }
+      const [m,p,d,t] = pts;
+      add(limb([m,m.clone().lerp(p,.66),p,p.clone().lerp(d,.47),d,t],
+        [.0104,.0076,.0092,.0071,.0078,.0063],13));
+      add(limb([V(side*.014,-.009,z*.42),V(side*.015,-.043,z*.76),V(side*.011,-.073,z)],
+        [.0009,.0017,.0021],7),.67);
+      nail(t,t.clone().sub(d).normalize(),Math.max(.019,look.claws)*(.85+j*.07),.0064);
+    }
+    const thumb = [V(-side*.004,-.024,.021),V(-side*.017,-.045,.047),
+      V(-side*.031,-.066,.055),V(-side*.045,-.084,.049)];
+    add(limb(thumb,[.016,.013,.011,.008],11));
+    nail(thumb[3],thumb[3].clone().sub(thumb[2]).normalize(),Math.max(.016,look.claws*.73),.007);
+  }
+}
+
+function buildLooseHair(rb, P, white) {
+  // Local generator keeps the hairstyle independent of the order templates load in.
+  let seed = 193;
+  const R = () => (seed = seed*16807%2147483647)/2147483647;
+  const count = white ? 36 : 20;
+  for (let i=0; i<count; i++) {
+    const a = .89 + (Math.PI*2-1.78)*(i+R())/count;
+    const side = Math.sin(a), front = Math.cos(a);
+    const len = white ? .30+R()*.24 : .105+R()*.19;
+    const width = .022 + R()*.039;
+    const phase = R()*6.28, twist = R()-.5;
+    const g = new THREE.PlaneGeometry(1,1,3,20);
+    const { position:p,uv } = g.attributes;
+    for (let j=0;j<p.count;j++) {
+      const t = 1-uv.getY(j), u = (uv.getX(j)-.5)*width;
+      const angle = a + twist*t*2.7;
+      const spread = sm(.02,.27,t*len);
+      const radius = .084+.048*spread+.009*Math.sin(t*7+phase)*t;
+      const curl = .009*Math.sin(phase+t*11)*t + .004*Math.cos(phase+t*18);
+      p.setXYZ(j,side*radius+Math.cos(angle)*u+curl,
+        P.headC.y+.058-t*len, P.headC.z+front*(radius+.012)-Math.sin(angle)*u+curl
+        + (front>.45 ? .047*spread : -.04*spread));
+    }
+    g.computeVertexNormals();
+    const tint = shade(white ? 0xeee7d9 : 0x403531,.54+R()*.52);
+    rb.add(g,{decal: REGION.hair, rough:.47, colorFn:(v,c)=>c.copy(tint).multiplyScalar(.42+.58*sm(1.71,1.56,v.y)),
+      weights: v => {const t=sm(1.43,1.59,v.y); return [['head',t],['chest',1-t]];},
+      flex:hang(1.68,len,.46)});
+  }
 }
 
 function buildHands(rb, P, { color, clawLen = 0, clawColor = 0x2a2420, curl = 0.35, size = 1, thick = 1 } = {}) {
@@ -319,7 +538,9 @@ function buildLegs(rb, P, { color = 0x16161a, boot = 0x111114, sole = 0xe6e2d6, 
     } else {
       const f = P.foot.clone().setX(P.foot.x * sd);
       if (shoe === 'boot') {
-        parts.push([loft([ank.clone().add(V(0, 0.16 * s, 0)), ank.clone().add(V(0, 0.02 * s, 0))], [r[2] * 1.3 * s, r[2] * 1.2 * s], { seg: 12, capStart: true }),
+        parts.push([loft([ank.clone().add(V(0, 0.16 * s, 0)), ank.clone().add(V(0, .04*s, 0)), ank,
+          ank.clone().add(V(0, -.048*s, .006*s)), ank.clone().add(V(0, -.089*s, .018*s))],
+          [1.32, 1.1, 1.15, .95, .88].map(k => k*r[2]*s), { seg: 14, capStart: true }),
           { chain: legChain(P, sd), color: boot, rough: 0.55, pat: 0.3 }]);
       }
       parts.push([place(roundedBox(0.092 * s, 0.075 * s, 0.25 * s, 0.03 * s), [f.x, 0.052 * s, f.z + 0.04 * s]), { bone: 'foot_' + sd2S(sd), color: boot, rough: 0.55 }]);
@@ -335,10 +556,10 @@ function buildCollar(rb, P, color, h = 0.045) {
   rb.add(g, { weights: (v) => { const t = sm(1.49 * s, 1.52 * s, v.y); return [['chest', 1 - t * 0.6], ['neck', t * 0.6]]; }, color, rough: 0.7, pat: 0.5 });
 }
 
-function buildNeck(rb, P, skin) {
+function buildNeck(rb, P, skin, surface) {
   const s = P.s;
-  rb.add(loft([V(0, 1.44 * s, -0.005 * s), V(0, 1.53 * s, 0), V(0, 1.6 * s, 0.01 * s)], [0.045 * s, 0.042 * s, 0.04 * s], { seg: 12 }),
-    { weights: (v) => { const t = sm(1.5 * s, 1.58 * s, v.y); return [['neck', 1 - t], ['head', t]]; }, color: skin, rough: 0.65 });
+  rb.add(loft([V(0, 1.44 * s, -0.005 * s), V(0, 1.53 * s, 0), V(0, 1.6 * s, 0.01 * s)], [0.045 * s, 0.042 * s, 0.04 * s], { seg: 24 }),
+    { weights: (v) => { const t = sm(1.5 * s, 1.58 * s, v.y); return [['neck', 1 - t], ['head', t]]; }, color: skin, surface, rough: 0.65 });
 }
 
 // 大襟金线 + 盘扣
@@ -390,12 +611,12 @@ function furTufts(rb, bone, center, count, len, spreadR, color, seed = 1, dir = 
 //  僵尸（八大尸变）
 // =====================================================================
 export const JIANGSHI_LOOKS = {
-  normal: { robe: 0x1c2640, skin: 0xd6d3cb, collar: 0x2a66a8, cuff: 0x9ab4d8, hem: 0xc8d4e8, claws: 0.012, clawColor: 0x3a3430 },
-  purple: { robe: 0x33203d, skin: 0x9b84b8, collar: 0x3a2a50, cuff: 0xc8a8d8, hem: 0xd8c0e0, claws: 0.022, clawColor: 0x2a1a30 },
+  normal: { robe: 0x334362, skin: 0xd6d3cb, collar: 0x2a66a8, cuff: 0x9ab4d8, hem: 0xc8d4e8, claws: 0.012, clawColor: 0x3a3430 },
+  purple: { robe: 0x513958, skin: 0x9b84b8, collar: 0x3a2a50, cuff: 0xc8a8d8, hem: 0xd8c0e0, claws: 0.022, clawColor: 0x2a1a30 },
   white: { robe: 0xcfcdc4, skin: 0xe6e6e2, collar: 0xa8a8a0, cuff: 0xe0e0e0, hem: 0xe8e8e0, claws: 0.03, clawColor: 0xd0d0c8, whiteHair: true, hat: 0x2a2a2a },
-  green: { robe: 0x173d2a, skin: 0x6e9a72, collar: 0x14301f, cuff: 0x9ad0a0, hem: 0xa8d8b0, claws: 0.045, clawColor: 0x1a2a1a, spikyHair: 0x2a4a2a, brow: true },
-  hairy: { robe: 0x2a2421, skin: 0x7c6d82, collar: 0x1a1614, cuff: 0x8a7a70, hem: 0x8a7a70, claws: 0.07, clawColor: 0xd8c890, fur: 0x5a4c58, tatter: 0.18, brow: true },
-  flying: { robe: 0x1a2750, skin: 0x8aa2d4, collar: 0x243a78, cuff: 0xa8c8ff, hem: 0xb8d0ff, claws: 0.06, clawColor: 0x20304a, streamers: 0x8ec8ff, tatter: 0.3 },
+  green: { robe: 0x28553d, skin: 0x6e9a72, collar: 0x14301f, cuff: 0x9ad0a0, hem: 0xa8d8b0, claws: 0.045, clawColor: 0x1a2a1a, spikyHair: 0x2a4a2a, brow: true },
+  hairy: { robe: 0x403835, skin: 0x7c6d82, collar: 0x1a1614, cuff: 0x8a7a70, hem: 0x8a7a70, claws: 0.07, clawColor: 0xd8c890, fur: 0x5a4c58, tatter: 0.18, brow: true },
+  flying: { robe: 0x334878, skin: 0x8aa2d4, collar: 0x243a78, cuff: 0xa8c8ff, hem: 0xb8d0ff, claws: 0.06, clawColor: 0x20304a, streamers: 0x8ec8ff, tatter: 0.3 },
   drought: { robe: 0x6a2c12, skin: 0x8a5c3c, collar: 0x3a1a0a, cuff: 0xe0a040, hem: 0xf0b050, claws: 0.05, clawColor: 0x2a1a0a, ornate: true, tatter: 0.22, badge: 'sun', eyeGlow: 0xff7a20, embers: 0xff6a18 },
 };
 
@@ -403,38 +624,49 @@ export function buildJiangshi(type) {
   const L = JIANGSHI_LOOKS[type];
   const rb = new RigBuilder('jiangshi_' + type);
   const P = defineSkeleton(rb, 1);
-  const look = { skin: L.skin, face: FACE.jiangshi, brow: L.brow, fangs: 0.014, eyeGlow: L.eyeGlow };
+  const look = { skin: L.skin, face: FACE.jiangshi, eyeGlow: L.eyeGlow };
   buildHead(rb, P, look);
-  buildNeck(rb, P, L.skin);
+  buildNeck(rb, P, shade(L.skin, .62), 'skin');
+  // Paired tendons stretch from the collar to behind the jaw.
+  for (const d of [-1, 1]) {
+    const path = [V(d*.009,1.455,.04), V(d*.027,1.515,.03), V(d*.045,1.58,.006)];
+    rb.add(limb(path, [.004,.006,.009], 7), {
+      weights: v => {
+        const t = sm(1.5, 1.58, v.y);
+        return [['neck', 1-t], ['head', t]];
+      },
+      surface: 'skin', color: shade(L.skin, .78), rough: .76,
+    });
+  }
   buildQingHat(rb, P, { color: L.hat ?? 0x151518, brim: 0x1a1a1e, finial: L.ornate ? 0xe0b040 : 0x2a2a30, ornate: L.ornate, tassel: type === 'normal' || type === 'purple' });
-  buildTalisman(rb, P);
+  buildTalisman(rb, P, { len: .091, width: .033, worn: true });
   buildQueue(rb, P, L.whiteHair ? 0xdad8d0 : 0x121212);
-  const torsoProf = buildTorso(rb, P, { color: L.robe, colorFn: null });
+  buildTorso(rb, P, { color: L.robe, surface: 'cloth', pat: .46 });
   buildCollar(rb, P, L.collar);
   buildLapel(rb, P, L.ornate ? 0xe0a040 : 0xc9a040);
-  buildRankBadge(rb, P, L.badge === 'sun' ? REGION.sun : REGION.crane);
-  const prof = buildSkirt(rb, P, { color: L.robe, hemY: 0.3, legFollow: 0.25 });
-  buildHemBand(rb, P, prof, { from: 0.3, to: 0.56, color: L.hem, legFollow: 0.25, hemY: 0.3 });
+  // Fit the embroidered square to the same elliptical profile and bones as the coat.
+  const badge = new THREE.PlaneGeometry(.2,.2,10,8);
+  const bp = badge.attributes.position;
+  for (let i=0; i<bp.count; i++) {
+    const x = bp.getX(i), y = bp.getY(i)+1.285;
+    const r = profileR(TORSO_PROF,y);
+    bp.setXYZ(i,x,y,.66*Math.sqrt(r*r-x*x)+.004);
+  }
+  badge.computeVertexNormals();
+  rb.add(badge, { surface: 'cloth', weights: torsoWeights(P.s), decal: L.badge === 'sun' ? REGION.sun : REGION.crane,
+    color: 0xcbbba1, rough: .78, metal: .07 });
+  const prof = buildSkirt(rb, P, { color: L.robe, hemY: 0.3, legFollow: 0.25, worn: true, darkHem: .32 });
+  buildHemBand(rb, P, prof, { from: 0.3, to: 0.56, color: L.hem, worn: true, legFollow: 0.25, hemY: 0.3 });
+  buildBelt(rb, P, { r: .178, sz: .74, color: 0x261815, buckle: 0x967042 });
   if (L.tatter) {
     const tg = tatters(0.3, 0.33, 34, 0.05, L.tatter, 0.035, 1.0, 0.74, 11, 0.25);
     rb.add(tg, { weights: (v) => [['hips', 1]], color: shade(L.robe, 0.75), pat: 0.7, rough: 0.9, flex: hang(0.36, L.tatter, 1.1) });
   }
-  buildSleeves(rb, P, { color: L.robe, cuffColor: L.cuff, tatter: L.tatter ? L.tatter * 0.5 : 0 });
-  buildHands(rb, P, { color: L.skin, clawLen: L.claws, clawColor: L.clawColor, curl: 0.55 });
+  buildSleeves(rb, P, { color: L.robe, cuffColor: shade(L.cuff, .62), lined: true, tatter: L.tatter ? L.tatter * 0.5 : .043 });
+  buildCorpseHands(rb, P, L);
   buildLegs(rb, P, { color: 0x121216, boot: 0x0e0e12 });
 
-  if (L.whiteHair) {
-    // 白发披散
-    for (let i = 0; i < 14; i++) {
-      const a = Math.PI * (0.25 + (i / 13) * 1.5);
-      const x = Math.sin(a) * 0.085, z = Math.cos(a) * 0.09 + 0.01;
-      const len = 0.35 + (i % 3) * 0.08;
-      const pts = [V(x, 1.72, z), V(x * 1.25, 1.62, z * 1.2), V(x * 1.6, 1.5, z * 1.35 - 0.02), V(x * 1.7, 1.72 - len, z * 1.5 - 0.02)];
-      rb.add(tube(pts, (t) => 0.018 * (1 - t * 0.7), 0, 8, 5), {
-        weights: (v) => { const t = sm(1.45, 1.6, v.y); return [['head', t], ['chest', 1 - t]]; }, color: 0xe4e2da, rough: 0.5, flex: hang(1.62, len, 0.8),
-      });
-    }
-  }
+  buildLooseHair(rb, P, L.whiteHair);
   if (L.spikyHair) {
     furTufts(rb, 'head', V(0, 1.62, -0.07), 16, 0.08, 0.07, L.spikyHair, 5, V(0, -0.2, -1));
   }

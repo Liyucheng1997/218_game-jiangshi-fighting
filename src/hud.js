@@ -116,9 +116,16 @@ export class HUD {
   hit(head, kill, blocked = false) {
     const h = this.el.hitm;
     h.className = blocked ? 'block' : head ? 'head' : kill ? 'kill' : '';
-    h.style.opacity = '1';
-    clearTimeout(this._hitT);
-    this._hitT = setTimeout(() => { h.style.opacity = '0'; }, 110);
+    this._impact?.cancel();
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const size = reduced ? 1 : kill ? 1.6 : head ? 1.42 : 1.23;
+    const pose = k => 'translate(-50%,-50%) rotate(45deg) scale(' + k + ')';
+    this._impact = h.animate([
+      { opacity:1, transform:pose(size) },
+      { opacity:1, transform:pose(1), offset:.32 },
+      { opacity:0, transform:pose(reduced ? 1 : 1.09) },
+    ], { duration:kill ? 245 : head ? 188 : 140, easing:'ease-out' });
+
   }
 
   // ---------------- 闭气 / 连斩 / 完美闪避

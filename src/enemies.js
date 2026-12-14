@@ -361,6 +361,12 @@ export class EnemyManager {
       return false;
     }
     e.hp -= dmg;
+    if (info.point && e.root) {
+      const dx = info.point.x-e.root.position.x, dz = info.point.z-e.root.position.z;
+      const yaw = e.root.rotation.y;
+      e.anim.hitSide = Math.max(-1,Math.min(1,(dx*Math.cos(yaw)-dz*Math.sin(yaw))*6));
+      e.anim.hitHigh = !!info.headshot;
+    } else e.anim.hitSide = 0;
     e.anim.hit = Math.min(1, e.anim.hit + (e.boss ? 0.15 : info.blocked ? 0.1 : 0.6));
     if (info.knock && info.dir && !info.blocked) {
       const k = info.knock * (e.boss ? 0.12 : 1) * (e.elite ? 0.5 : 1);
@@ -776,7 +782,7 @@ export class EnemyManager {
     // 受击闪白 / 状态辉光
     if (e.flash > 0) {
       e.flash -= dt;
-      const k = Math.max(0, e.flash / 0.1) * (e.boss ? 0.22 : 0.5);
+      const k = Math.max(0, e.flash / 0.1) * (e.boss ? 0.12 : 0.21);
       for (const m of e.mats) m.emissive.setRGB(k + (st.burnT > 0 ? 0.3 : 0), 0.82 * k + (st.root > 0 ? 0.1 : 0), 0.75 * k + (st.root > 0 ? 0.25 : 0));
     } else {
       const glow = st.burnT > 0 ? [0.35, 0.08, 0] : st.root > 0 || st.stun > 0 ? [0.05, 0.12, 0.3] : e.tellT > 0 ? [0.35, 0.02, 0.0] : null;

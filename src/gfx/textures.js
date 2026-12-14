@@ -12,6 +12,8 @@ export const ATLAS_SIZE = ATLAS_W;
 // 图集分区（像素，左上角原点）；右半幅为 v1.2 新增角色与纹样
 export const REGION = {
   face: (i) => (i < 8 ? [(i % 4) * 256, Math.floor(i / 4) * 256, 256, 256] : [1024 + ((i - 8) % 4) * 256, Math.floor((i - 8) / 4) * 256, 256, 256]),
+  frayedCuff: [1280, 256, 736, 128],
+  hair: [1024, 256, 256, 256],
   talismanBlack: [1024, 512, 128, 256],
   armor: [1152, 512, 512, 256],
   tiger: [1664, 512, 256, 256],
@@ -122,22 +124,26 @@ function drawFace(g, kind) {
 
   switch (kind) {
     case FACE.jiangshi: {
-      socket('rgba(50,20,60,0.85)', 28);
-      cheekHollow(0.45);
-      eyes('#e9e2cf', '#c9c1a6', null, 10, 5.5);
-      // 翻白眼的尸目
-      for (const s of [-1, 1]) { ellipse(g, cx + s * eyeDX, eyeY - 3, 4, 2.5); g.fillStyle = 'rgba(90,70,60,.8)'; g.fill(); }
-      brows('rgba(20,15,15,0.9)', 4, 0.3);
-      nostrils();
-      // 乌紫嘴唇 + 两颗尖牙
-      ellipse(g, cx, eyeY + 53, 20, 5); g.fillStyle = 'rgba(70,30,60,0.85)'; g.fill();
-      g.fillStyle = '#f4efe0';
-      for (const s of [-1, 1]) {
-        g.beginPath(); g.moveTo(cx + s * 10, eyeY + 53); g.lineTo(cx + s * 13, eyeY + 64); g.lineTo(cx + s * 16, eyeY + 53); g.fill();
+      cheekHollow(.64);
+      veins('rgba(67,37,56,.19)', 26);
+      for (let i=0; i<340; i++) {
+        const x = 56 + R()*144, y = 81 + R()*132;
+        radial(g,x,y,1+R()*7,'rgba(73,48,39,.32)','rgba(73,48,39,0)');
       }
-      veins('rgba(70,40,90,0.35)');
-      // 额角尸斑
-      for (let i = 0; i < 6; i++) radial(g, cx + (R() - 0.5) * 130, eyeY - 60 + R() * 140, 8 + R() * 10, 'rgba(90,70,110,.35)', 'rgba(255,255,255,0)');
+      for (const d of [-1,1]) {
+        const x = cx+d*eyeDX;
+        radial(g,x,eyeY,32,'#160f19','rgba(53,24,44,0)');
+        ellipse(g,x,eyeY,17,9); g.fillStyle = '#1b141b'; g.fill();
+        for (let i=0; i<5; i++) {
+          const start = x + R()*18-9;
+          g.beginPath(); g.moveTo(start,129);
+          g.quadraticCurveTo(start+d*4,141,start+d*2,143+R()*24);
+          g.strokeStyle = 'rgba(57,18,24,.34)'; g.lineWidth = .7+R()*2; g.stroke();
+        }
+      }
+      nostrils();
+      radial(g,cx,178,34,'#351322','rgba(69,18,30,0)');
+      ellipse(g,cx,178,31,9); g.fillStyle = '#240e16'; g.fill();
       break;
     }
     case FACE.priest: {
@@ -621,6 +627,46 @@ export function getAtlas() {
   g.fillRect(0, 0, ATLAS_W, ATLAS_H);
   const inRegion = (r, fn) => { g.save(); g.translate(r[0], r[1]); g.beginPath(); g.rect(0, 0, r[2], r[3]); g.clip(); fn(g, r[2], r[3]); g.restore(); };
   for (let i = 0; i < 12; i++) inRegion(REGION.face(i), (gg) => drawFace(gg, i));
+  inRegion(REGION.frayedCuff, (ctx,w,h) => {
+    const R = rand(307);
+    ctx.fillStyle = '#514337'; ctx.fillRect(0,0,w,h);
+    ctx.fillStyle = '#cab888'; ctx.fillRect(0,10,w,h-20);
+    ctx.fillStyle = '#585a53'; ctx.fillRect(0,17,w,h-34);
+    ctx.lineWidth = 2;
+    for (let x=0;x<w;x+=92) {
+      for (let i=0;i<6;i++) {
+        ctx.strokeStyle = i%2 ? '#ebd4a0' : '#96794e';
+        ctx.beginPath();
+        ctx.moveTo(x,64+i*3);
+        ctx.bezierCurveTo(x+38,58+i*3,x+25,20+i*3,x+57,26+i*3);
+        ctx.bezierCurveTo(x+101,36+i*3,x+55,91+i*3,x+48,56+i*3);
+        ctx.stroke();
+        ctx.beginPath(); ctx.arc(x+19,79,10+i*2,0,Math.PI); ctx.stroke();
+      }
+    }
+    for (let i=0;i<1100;i++) {
+      ctx.fillStyle = R()>.5 ? 'rgba(25,14,9,.24)' : 'rgba(247,220,171,.17)';
+      ctx.fillRect(R()*w,R()*h,.7+R(),R()*12);
+    }
+    for (let i=0;i<33;i++) {
+      radial(ctx,R()*w,h-R()*36,10+R()*54,'rgba(61,23,14,.62)','rgba(61,23,14,0)');
+    }
+  });
+  inRegion(REGION.hair, (ctx,w,h) => {
+    ctx.clearRect(0,0,w,h);
+    const R = rand(799);
+    for (let i=0; i<270; i++) {
+      const x = (R()+R()-1)*.47*w;
+      const end = h*(.63+.36*R());
+      const value = Math.floor(98+R()*151);
+      ctx.strokeStyle = `rgb(${value},${value},${value})`;
+      ctx.lineWidth = .9+R()*2.9;
+      ctx.beginPath();
+      ctx.moveTo(w*.5+x,0);
+      ctx.bezierCurveTo(w*.56+x, h*.28, w*.41+x*.86,h*.6,w*.5+x*.66+(R()-.5)*48,end);
+      ctx.stroke();
+    }
+  });
   inRegion(REGION.talismanBlack, drawBlackTalisman);
   inRegion(REGION.armor, drawArmor);
   inRegion(REGION.tiger, drawTiger);

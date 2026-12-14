@@ -26,15 +26,27 @@ export function gunMaterials() {
     }
   });
   const woodN = normalFromHeight(grain.userData.canvas, 1.2);
-  const metalNoise = canvasTexture(128, 128, (g, w, h) => {
-    g.fillStyle = '#808080'; g.fillRect(0, 0, w, h);
-    for (let i = 0; i < 1400; i++) { const v = 100 + Math.random() * 60; g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(Math.random() * w, Math.random() * h, 1 + Math.random() * 2, 1); }
-  }, 2, 2, false);
+  // Satin finish with short broken scuffs and fine lengthwise grain.
+  const metalNoise = canvasTexture(512,256,(g,w,h) => {
+    g.fillStyle = '#bcbcbc'; g.fillRect(0,0,w,h);
+    for (let i=0;i<3800;i++) {
+      const x=Math.random()*w, y=Math.random()*h;
+      g.strokeStyle = i%2 ? 'rgba(255,255,255,.21)' : 'rgba(30,30,30,.14)';
+      g.lineWidth = i%31 ? .5 : 1.15;
+      g.beginPath(); g.moveTo(x,y);
+      g.lineTo(x+Math.random()*65,y+(Math.random()-.5)*(i%31 ? 1 : 46)); g.stroke();
+    }
+  },1,1,false);
+  const relief = normalFromHeight(metalNoise.userData.canvas,.64);
+  const satin = (color,roughness,metalness) => new THREE.MeshStandardMaterial({
+    color, roughness, metalness, roughnessMap:metalNoise, normalMap:relief,
+    normalScale:new THREE.Vector2(.35,.35), envMapIntensity:1.55,
+  });
   _M = {
-    steel: new THREE.MeshStandardMaterial({ color: 0x2c2f35, metalness: 0.85, roughness: 0.38, roughnessMap: metalNoise }),
-    blued: new THREE.MeshStandardMaterial({ color: 0x1a1d26, metalness: 0.9, roughness: 0.3, roughnessMap: metalNoise }),
-    dark: new THREE.MeshStandardMaterial({ color: 0x121316, metalness: 0.7, roughness: 0.5 }),
-    bright: new THREE.MeshStandardMaterial({ color: 0x8a9098, metalness: 0.95, roughness: 0.25, roughnessMap: metalNoise }),
+    steel: satin(0x68707a,.61,.69),
+    blued: satin(0x394252,.54,.71),
+    dark: satin(0x242830,.74,.54),
+    bright: satin(0xaca99e,.46,.83),
     wood: new THREE.MeshStandardMaterial({ map: grain, normalMap: woodN, roughness: 0.55, color: 0xa87a60 }),
     woodDark: new THREE.MeshStandardMaterial({ map: grain, normalMap: woodN, roughness: 0.6, color: 0x8a6a5a }),
     brass: new THREE.MeshStandardMaterial({ color: 0xc89a3a, metalness: 0.95, roughness: 0.28 }),
@@ -102,6 +114,25 @@ function trigger(u, y, mat) {
   return m;
 }
 function finalize(group) {
+  // A small knotted vermilion cord and a square-holed cash charm.
+  if (group.userData.eject) {
+    const m = gunMaterials();
+    const charm = new THREE.Group();
+    const ring = new THREE.Shape();
+    ring.absarc(0,0,.014,0,Math.PI*2,false);
+    const hole = new THREE.Path();
+    hole.moveTo(-.004,-.004); hole.lineTo(-.004,.004); hole.lineTo(.004,.004);
+    hole.lineTo(.004,-.004); hole.closePath(); ring.holes.push(hole);
+    const coin = new THREE.Mesh(new THREE.ExtrudeGeometry(ring,{depth:.0015,bevelSize:.00045,
+      bevelThickness:.00035,bevelSegments:2,curveSegments:16}),m.brass);
+    coin.position.y = -.036; charm.add(coin);
+    const cord = new THREE.CatmullRomCurve3([V(0,.01,0),V(-.004,-.008,0),V(0,-.027,-.004),
+      V(.003,-.036,.002),V(.005,-.017,.004),V(0,.01,0)]);
+    charm.add(new THREE.Mesh(new THREE.TubeGeometry(cord,24,.00155,7,false),m.red));
+    charm.position.set(-.017,.018,.082);
+    charm.rotation.set(.13,-.54,-.27);
+    group.add(charm);
+  }
   group.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = false; } });
   return group;
 }
@@ -382,16 +413,16 @@ export function buildFpsArm(from, to, side = 1) {
   const grp = new THREE.Group();
   const sleeveMat = new THREE.MeshStandardMaterial({ color: 0xd89a2a, roughness: 0.85 });
   const cuffMat = new THREE.MeshStandardMaterial({ color: 0x1a1612, roughness: 0.9 });
-  const skin = new THREE.MeshStandardMaterial({ color: 0xe0b896, roughness: 0.6 });
+  const skin = new THREE.MeshStandardMaterial({ color: 0x997059, roughness: 0.76 });
   const dir = to.clone().sub(from);
   const len = dir.length();
   dir.normalize();
   const wrist = to.clone().addScaledVector(dir, -0.06);
-  const sleeve = new THREE.Mesh(loft([from, from.clone().lerp(wrist, 0.6), wrist], [0.075, 0.07, 0.062], { seg: 14, capStart: true }), sleeveMat);
+  const sleeve = new THREE.Mesh(loft([from, from.clone().lerp(wrist, 0.6), wrist], [0.075, 0.07, 0.062], { seg: 24, capStart: true }), sleeveMat);
   grp.add(sleeve);
   const cuff = new THREE.Mesh(loft([wrist.clone().addScaledVector(dir, -0.03), wrist.clone().addScaledVector(dir, 0.005)], [0.064, 0.066], { seg: 14 }), cuffMat);
   grp.add(cuff);
-  const fore = new THREE.Mesh(loft([wrist.clone().addScaledVector(dir, -0.02), to.clone().addScaledVector(dir, -0.015)], [0.028, 0.03], { seg: 10, capEnd: true }), skin);
+  const fore = new THREE.Mesh(loft([wrist.clone().addScaledVector(dir, -0.02), to.clone().addScaledVector(dir, -0.015)], [0.028, 0.03], { seg: 22, capEnd: true }), skin);
   grp.add(fore);
   const fist = new THREE.Mesh(roundedBox(0.05, 0.06, 0.07, 0.02, 2), skin);
   fist.position.copy(to);

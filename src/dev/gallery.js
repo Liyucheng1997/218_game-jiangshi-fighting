@@ -15,7 +15,12 @@ document.body.appendChild(r.domElement);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x6a6e74);
 scene.add(new THREE.HemisphereLight(0xdde6ff, 0x3a3228, 1.6));
-const d = new THREE.DirectionalLight(0xffffff, 2.4); d.position.set(3, 6, 5); d.castShadow = true; scene.add(d);
+const d = new THREE.DirectionalLight(0xffffff, 2.4); d.position.set(3, 6, 5); d.castShadow = true;
+// Bias the preview key light so it does not project the mesh triangles onto itself.
+d.shadow.normalBias = .006;
+d.shadow.bias = -.00012;
+d.shadow.mapSize.set(2048,2048);
+scene.add(d);
 const gnd = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.MeshStandardMaterial({ color: 0x55585c })); gnd.rotation.x = -Math.PI / 2; gnd.receiveShadow = true; scene.add(gnd);
 const gap = 1.0;
 const insts = [];

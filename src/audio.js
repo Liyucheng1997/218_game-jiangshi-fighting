@@ -552,6 +552,7 @@ class Ambience {
     const loop = (fn, a, b) => { const go = () => { if (!this.on) return; fn(); this.timers.push(setTimeout(go, rnd(a, b) * 1000)); }; this.timers.push(setTimeout(go, rnd(a, b) * 500)); };
     if (A.crickets) loop(() => this._cricket(), 0.25, 1.4);
     if (A.crows) loop(() => this._crow(), 9, 22);
+    if (A.chimes || A.bamboo) loop(() => this._woodCreak(), 8, 19);
     if (A.chimes) loop(() => this._chime(), 6, 15);
     if (A.bamboo) loop(() => this._bamboo(), 3, 8);
     if (A.thunder) loop(() => Audio.thunderDistant(rnd(0.2, 1.4)), 18, 40);
@@ -565,6 +566,21 @@ class Ambience {
     const s = ctx.createBufferSource(); s.buffer = buf; s.loop = loop; s.start(0, Math.random() * 3);
     this.nodes.push(s);
     return s;
+  }
+
+  _woodCreak() {
+    const t = ctx.currentTime, f = rnd(145,220);
+    const out = ctx.createStereoPanner();
+    out.pan.value = rnd(-.82,.82); out.connect(this.out);
+    const count = Math.floor(rnd(4,8));
+    for (let i=0;i<count;i++) {
+      const at = t + i*.043 + .006*i*i;
+      const k = Math.sin(Math.PI*(i+1)/(count+1));
+      tn('triangle',f*(1+.07*i),at,.105,.034*k,out,{ f1:f*(1+.04*i), attack:.009 });
+      nb(at,.088,'bandpass',f*4,f*2,.082*k,out,3,.006);
+    }
+    nb(t+.74,.16,'lowpass',480,110,.14,out,.9);
+    tn('sine',91,t+.74,.19,.075,out,{f1:48});
   }
 
   _wind(gain, f) {
@@ -849,6 +865,10 @@ export const Audio = {
     if (!throttle('flesh', 25)) return;
     const c = ensureCtx(), t = c.currentTime, d = at(pos);
     nb(t, heavy ? 0.12 : 0.07, 'lowpass', heavy ? 900 : 1400, 200, heavy ? 0.4 : 0.25, d, 0.8, 0.001);
+    const pitch = rnd(.87,1.12);
+    nb(t+.008,.034,'bandpass',2200*pitch,710,.18,d,1.5,.001);
+    nb(t+.043,.105,'bandpass',550*pitch,180,.12,d,1.1,.005);
+    tn('triangle',heavy ? 82 : 112,t+.014,.105,heavy ? .12 : .08,d,{f1:44,attack:.002});
     tn('sine', heavy ? 90 : 130, t, 0.08, heavy ? 0.3 : 0.15, d, { f1: 50, attack: 0.001 });
   },
 

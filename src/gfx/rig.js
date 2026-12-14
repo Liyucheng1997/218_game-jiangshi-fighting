@@ -43,6 +43,8 @@ export function makeUberUniforms() {
 const UBER_VERT_HEAD = /* glsl */`#include <common>
 attribute vec4 pbr;
 attribute float flex;
+attribute float surface;
+varying float vSurface;
 varying vec4 vPbr;
 varying vec3 vModelPos;
 uniform float uTime; uniform float uSeed; uniform float uAir; uniform float uWind;`;
@@ -58,6 +60,7 @@ if ( flex > 0.0 ) {
 }`;
 
 const UBER_FRAG_HEAD = /* glsl */`#include <common>
+varying float vSurface;
 varying vec4 vPbr;
 varying vec3 vModelPos;
 uniform float uTime; uniform float uDissolve; uniform vec3 uDissolveColor;
@@ -84,6 +87,46 @@ if ( uDissolve > 0.001 ) {
   diffuseColor.a *= mix( 1.0, texelColor.a, vPbr.w );
 #endif`;
 
+// Bind-space detail stays attached to the skin when the skeleton deforms.
+// Attenuate frequencies smaller than the pixel footprint to avoid shimmer.
+const SURFACE_DETAIL = /* glsl */`
+float relief = 0.0;
+float grain = .5;
+float footprint = length(fwidth(vModelPos));
+if (vSurface > .5) {
+  vec3 p = vModelPos;
+  float fine = 1.0 - smoothstep(.001, .006, footprint);
+  float patches = ubNoise(p*32.0);
+  grain = ubNoise(p*175.0);
+  if (vSurface < 1.5) {
+    float bruise = smoothstep(.48,.82,patches*.73+grain*.27);
+    float vein = abs(ubNoise(p*56.0 + patches*1.6)-.48);
+    float vessel = (1.0-smoothstep(.004,.042,vein))*smoothstep(.38,.7,patches);
+    diffuseColor.rgb *= mix(vec3(.84,.83,.70),vec3(.39,.245,.31),bruise);
+    diffuseColor.rgb *= (1.0 + (grain-.5)*.43) * (1.0-vessel*.48);
+    relief = ((grain-.5)*.00048 - vessel*.00014)*fine;
+  } else {
+    vec2 weave = vec2(p.x+p.z*.69,p.y+p.z*.21)*3100.0;
+    float threads = sin(weave.x)*cos(weave.y);
+    float fade = 1.0-smoothstep(.00045,.0019,footprint);
+    float wear = smoothstep(.54,.84,patches*.8 + grain*.2);
+    diffuseColor.rgb *= (.98 + (grain-.5)*.22 + threads*.12*fade)
+      * mix(vec3(1.),vec3(.69,.54,.42),wear);
+    relief = (grain-.5)*.00055*fine + threads*.000035*fade;
+  }
+}
+`;
+
+// Screen-space height gradient, in the same view coordinates as the lit normal.
+const SURFACE_NORMAL = /* glsl */`#include <normal_fragment_maps>
+vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition);
+vec3 rx = cross(sy,normal), ry = cross(normal,sx);
+float detSurface = dot(sx,rx);
+vec3 slope = rx*dFdx(relief) + ry*dFdy(relief);
+if (vSurface > .5 && abs(detSurface) > 1e-12)
+  normal = normalize(normal - slope/detSurface);
+`;
+
 const UBER_FRAG_EMIS = /* glsl */`#include <emissivemap_fragment>
 totalEmissiveRadiance += diffuseColor.rgb * vPbr.z * ( 0.85 + 0.15 * sin( uTime * 4.0 + vModelPos.y * 3.0 ) ) * uPulse;
 totalEmissiveRadiance += uDissolveColor * ubEdge * 7.0;`;
@@ -100,17 +143,18 @@ function patchUber(material, perMat) {
     Object.assign(shader.uniforms, UBER_SHARED, perMat);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', UBER_VERT_HEAD)
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPbr = pbr;\nvModelPos = position;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSurface = surface; vPbr = pbr;\nvModelPos = position;')
       .replace('#include <skinning_vertex>', UBER_VERT_FLEX);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', UBER_FRAG_HEAD)
-      .replace('#include <map_fragment>', UBER_FRAG_MAP)
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vPbr.x;')
+      .replace('#include <map_fragment>', UBER_FRAG_MAP + SURFACE_DETAIL)
+      .replace('#include <normal_fragment_maps>', SURFACE_NORMAL)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(vPbr.x + .26*(grain-.5), .1, 1.);')
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vPbr.y;')
       .replace('#include <emissivemap_fragment>', UBER_FRAG_EMIS)
       .replace('#include <opaque_fragment>', UBER_FRAG_RIM);
   };
-  material.customProgramCacheKey = () => 'uber-v2' + (material.map ? material.map.uuid : '');
+  material.customProgramCacheKey = () => 'uber-v3' + (material.map ? material.map.uuid : '');
   material.userData.uber = perMat;
   return material;
 }
@@ -205,6 +249,8 @@ export class RigBuilder {
       flex[i] = flexFn ? Math.max(0, flexFn(_v)) : flexK;
     }
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    const surface = opt.surface === 'skin' ? 1 : opt.surface === 'cloth' ? 2 : 0;
+    g.setAttribute('surface', new THREE.BufferAttribute(new Uint8Array(n).fill(surface), 1));
     g.setAttribute('pbr', new THREE.BufferAttribute(pbr, 4));
     g.setAttribute('flex', new THREE.BufferAttribute(flex, 1));
 

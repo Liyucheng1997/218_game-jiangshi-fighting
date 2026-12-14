@@ -41,20 +41,24 @@ export function poseJiangshi(b, st) {
     else if (atk < 0.6) { const k = ease((atk - 0.35) / 0.25); armX = -2.4 + 1.6 * k; foreX = -0.2 + 0.1 * k; handX = -0.35 + 0.9 * k; }
     else { const k = ease((atk - 0.6) / 0.4); armX = -0.8 - 0.7 * k; handX = 0.55; }
   }
-  R(b.arm_L, armX, 0.05, armZ - 0.35 * (atk >= 0 && atk < 0.6 ? 0.3 : 0) - 0.18);
-  R(b.arm_R, armX + (st.style === 'claw' ? Math.sin(t * 5) * 0.08 : 0), -0.05, -armZ + 0.18);
-  R(b.fore_L, foreX, 0, 0);
-  R(b.fore_R, foreX, 0, 0);
+  const crooked = Math.sin(st.seed * 7.3);
+  const sag = atk < 0 ? .14 * crooked : 0;
+  R(b.arm_L, armX + sag, 0.05, armZ - 0.35 * (atk >= 0 && atk < 0.6 ? 0.3 : 0) - 0.18);
+  R(b.arm_R, armX - sag + (st.style === 'claw' ? Math.sin(t * 5) * 0.08 : 0), -0.05, -armZ + 0.18);
+  R(b.fore_L, foreX - .12 - sag*.45, .05, -.06);
+  R(b.fore_R, foreX - .12 + sag*.45, -.05, .06);
   R(b.hand_L, handX, 0, 0.1);
   R(b.hand_R, handX, 0, -0.1);
   // 僵直躯干，落地时微俯
   const land = st.air < 0 ? ease(1 - Math.min(1, st.landT * 5)) : 0;
   const lunge = atk >= 0 && atk < 0.6 ? Math.sin(atk / 0.6 * PI) * 0.35 : 0;
   R(b.hips, 0, 0, 0);
-  R(b.spine, 0.05 + land * 0.12 + lunge * 0.5, 0, Math.sin(t * 1.3 + st.seed) * 0.03);
+  R(b.spine, 0.135 + land * 0.12 + lunge * 0.5, 0, Math.sin(t * 1.3 + st.seed) * 0.03);
   R(b.chest, lunge * 0.3, 0, 0);
   R(b.neck, -0.08 - lunge * 0.4, 0, 0);
-  R(b.head, -0.12 + Math.sin(t * 1.7 + st.seed) * 0.05, Math.sin(t * 0.7 + st.seed) * 0.08, Math.sin(t * 1.1) * 0.06);
+  const twitch = Math.pow(Math.max(0, Math.sin(t*1.64 + st.seed)), 42);
+  R(b.head, -.12 + .045*Math.sin(t*1.7 + st.seed) - .09*twitch,
+    .08*Math.sin(t*.7 + st.seed) + crooked*.15*twitch, crooked*(.19-.13*twitch));
   // 双腿并拢，空中绷脚
   const air = st.air >= 0 ? Math.sin(st.air * PI) : 0;
   R(b.thigh_L, -air * 0.12 + land * -0.25, 0, 0.02);
@@ -66,7 +70,10 @@ export function poseJiangshi(b, st) {
   if (st.hit > 0) {
     const h = st.hit;
     b.spine.rotation.x -= h * 0.35;
-    b.head.rotation.x -= h * 0.4;
+    const turn = (st.hitSide || 0) * h;
+    b.chest.rotation.y += turn * .35;
+    b.head.rotation.z -= turn * .22;
+    b.head.rotation.x -= h * (st.hitHigh ? .59 : .26);
     b.arm_L.rotation.x += h * 0.3;
     b.arm_R.rotation.x += h * 0.3;
   }
