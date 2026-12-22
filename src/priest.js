@@ -3,6 +3,7 @@ import { getTemplate } from './gfx/characters.js';
 import { instantiate } from './gfx/rig.js';
 import { legCycle, zeroPose, ease } from './gfx/anim.js';
 import { GUN_BUILDERS } from './gfx/guns.js';
+import { getModel } from './gfx/models.js';
 
 // 枪在手骨中的朝向：枪 -Z → 骨 -Y（指尖方向），枪 +Y → 骨 +Z
 const GRIP_Q = new THREE.Quaternion(0, Math.SQRT1_2, Math.SQRT1_2, 0);
@@ -31,13 +32,21 @@ export class Priest {
 
   _gun(id) {
     if (this.guns[id]) return this.guns[id];
-    const g = GUN_BUILDERS[id]();
+    let g;
+    const src = getModel('gun_' + id);
+    if (src) {
+      g = src.clone(true);
+      const mk = {};
+      g.updateMatrixWorld(true);
+      g.traverse((o) => { if (o.name.startsWith('mk_')) mk[o.name.slice(3)] = o.getWorldPosition(new THREE.Vector3()); if (o.name === 'clip') o.visible = false; });
+      g.userData = { grip: mk.grip, muzzle: mk.muzzle };
+    } else g = (GUN_BUILDERS[id] || GUN_BUILDERS.ak47)();
     g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
     const holder = new THREE.Group();
     holder.add(g);
     holder.quaternion.copy(GRIP_Q);
     const grip = g.userData.grip.clone().applyQuaternion(GRIP_Q);
-    holder.position.set(0, -0.06, 0.012).sub(grip);
+    holder.position.set(0.020, -0.078, 0.0).sub(grip);
     holder.userData.muzzle = g.userData.muzzle.clone();
     holder.userData.gun = g;
     holder.visible = false;

@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
@@ -14,6 +13,33 @@ import { MOON_DIR } from './gfx/fog.js';
 // =====================================================================
 
 const VERT = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }';
+
+// ---------------------------------------------------------------- 场景 + 第一人称视图模型
+// 视图模型用独立相机（窄视野）在清深度后叠加：枪不穿墙，也不会被广角拉变形
+function drawWithVM(renderer, scene, camera, vm) {
+  renderer.render(scene, camera);
+  if (!vm) return;
+  const ac = renderer.autoClear, su = renderer.shadowMap.autoUpdate, mu = scene.matrixWorldAutoUpdate;
+  renderer.autoClear = false; renderer.shadowMap.autoUpdate = false; scene.matrixWorldAutoUpdate = false;
+  const bg = scene.background;
+  scene.background = null;        // 否则纯色背景会强制清屏
+  renderer.clearDepth();
+  renderer.render(scene, vm);
+  scene.background = bg;
+  renderer.autoClear = ac; renderer.shadowMap.autoUpdate = su; scene.matrixWorldAutoUpdate = mu;
+}
+
+class ScenePass extends Pass {
+  constructor(scene, camera) { super(); this.scene = scene; this.camera = camera; this.vm = null; this.needsSwap = false; }
+  render(renderer, writeBuffer, readBuffer) {
+    renderer.setRenderTarget(this.renderToScreen ? null : readBuffer);
+    const ac = renderer.autoClear;
+    renderer.autoClear = false;
+    renderer.clear();
+    drawWithVM(renderer, this.scene, this.camera, this.vm);
+    renderer.autoClear = ac;
+  }
+}
 
 // ---------------------------------------------------------------- 体积光
 class GodRaysPass extends Pass {
@@ -84,7 +110,7 @@ class GodRaysPass extends Pass {
     renderer.setRenderTarget(this.rtA); this.quad.render(renderer);
     this.comp.uniforms.tDiffuse.value = readBuffer.texture;
     this.comp.uniforms.tRays.value = this.rtA.texture;
-    this.comp.uniforms.intensity.value = this.intensity * this.strength * 0.32;
+    this.comp.uniforms.intensity.value = this.intensity * this.strength * 0.075;
     this.quad.material = this.comp;
     renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
     this.quad.render(renderer);
@@ -127,7 +153,8 @@ const GradeShader = {
       c *= gain * tint;
       float l = dot(c, vec3(0.299, 0.587, 0.114));
       c = mix(vec3(l), c, saturation);
-      c = (c - 0.5) * contrast + 0.5;
+      // 以暗部为支点拉对比，保住夜景层次
+      c = mix(c, (c - 0.24) * contrast + 0.24, smoothstep(0.02, 0.22, l));
       c += (shadowTint - 0.5) * (1.0 - smoothstep(0.0, 0.45, l)) * 0.1 * splitK;
       c += (highTint - 0.5) * smoothstep(0.45, 1.0, l) * 0.12 * splitK;
       c = mix(c, vec3(l), desat);
@@ -156,7 +183,8 @@ export class PostFX {
     const pr = renderer.getPixelRatio();
     this.rt = new THREE.WebGLRenderTarget(size.x * pr, size.y * pr, { type: THREE.HalfFloatType, samples: 4 });
     this.composer = new EffectComposer(renderer, this.rt);
-    this.renderPass = new RenderPass(scene, camera);
+    this.renderPass = new ScenePass(scene, camera);
+    this.vm = null;
     this.composer.addPass(this.renderPass);
     this.rays = new GodRaysPass();
     this.composer.addPass(this.rays);
@@ -198,8 +226,8 @@ export class PostFX {
     u.shadowTint.value.set(g.shadow ?? 0x1a4070);
     u.highTint.value.set(g.high ?? 0x8a5a20);
     u.splitK.value = g.split ?? 1;
-    u.vignette.value = g.vignette ?? 1.1;
-    this.bloom.strength = g.bloom ?? 0.5;
+    u.vignette.value = g.vignette ?? 0.75;
+    this.bloom.strength = (g.bloom ?? 0.5) * 0.72;
     this.raysStrength = g.rays ?? 1;
     this.rays.color.set(g.raysColor ?? 0xbfd0ff);
   }
@@ -234,9 +262,10 @@ export class PostFX {
     fx.flash = Math.max(0, fx.flash - dt * fx.flashDecay);
     fx.ca = Math.max(0, fx.ca - dt * 3);
     fx.zoom = Math.max(0, fx.zoom - dt * 3.5);
-    if (!this.enabled) { this.renderer.render(scene, camera); return; }
+    if (!this.enabled) { drawWithVM(this.renderer, scene, camera, noRays ? null : this.vm); return; }
     this.renderPass.scene = scene;
     this.renderPass.camera = camera;
+    this.renderPass.vm = noRays ? null : this.vm;
     if (noRays) this.rays.enabled = false; else this._updateRays(camera);
     const u = this.u;
     u.time.value += dt;

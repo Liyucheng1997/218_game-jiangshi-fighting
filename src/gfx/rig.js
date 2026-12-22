@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { getAtlas, getDamask, ATLAS_W, ATLAS_H } from './textures.js';
+import { makeProbeUniforms, bindProbe, PROBE_HEAD, PROBE_BODY } from './probes.js';
 
 // =====================================================================
 //  程序化蒙皮角色构建器
@@ -36,6 +37,7 @@ export function makeUberUniforms() {
     uAir: { value: 0 },
     uWind: { value: 0 },
     uRimExtra: { value: new THREE.Color(0, 0, 0) },
+    uStatus: { value: new THREE.Color(0, 0, 0) },   // 受击 / 起手 / 灼烧 / 定身：沿轮廓与固有色提亮，不糊掉细节
     uPulse: { value: 1 },
   };
 }
@@ -64,7 +66,7 @@ varying float vSurface;
 varying vec4 vPbr;
 varying vec3 vModelPos;
 uniform float uTime; uniform float uDissolve; uniform vec3 uDissolveColor;
-uniform vec3 uRimColor; uniform float uRimStrength; uniform vec3 uRimExtra; uniform float uPulse; uniform vec3 uMoonView;
+uniform vec3 uRimColor; uniform float uRimStrength; uniform vec3 uRimExtra; uniform vec3 uStatus; uniform float uPulse; uniform vec3 uMoonView;
 float ubHash( vec3 p ) { p = fract( p * 0.3183099 + 0.1 ); p *= 17.0; return fract( p.x * p.y * p.z * ( p.x + p.y + p.z ) ); }
 float ubNoise( vec3 x ) {
   vec3 i = floor( x ); vec3 f = fract( x ); f = f * f * ( 3.0 - 2.0 * f );
@@ -134,7 +136,7 @@ totalEmissiveRadiance += uDissolveColor * ubEdge * 7.0;`;
 const UBER_FRAG_RIM = /* glsl */`{
   float rimF = 1.0 - saturate( dot( normal, normalize( vViewPosition ) ) );
   float rimLit = 0.2 + 0.8 * saturate( dot( normal, uMoonView ) * 0.8 + 0.2 );
-  outgoingLight += uRimColor * uRimStrength * pow( rimF, 3.0 ) * rimLit + uRimExtra * pow( rimF, 2.0 );
+  outgoingLight += uRimColor * uRimStrength * pow( rimF, 3.0 ) * rimLit + uRimExtra * pow( rimF, 2.0 ) + uStatus * ( pow( rimF, 1.8 ) + diffuseColor.rgb * 0.9 + 0.012 );
 }
 #include <opaque_fragment>`;
 
@@ -157,6 +159,71 @@ function patchUber(material, perMat) {
   material.customProgramCacheKey = () => 'uber-v3' + (material.map ? material.map.uuid : '');
   material.userData.uber = perMat;
   return material;
+}
+
+// ---------------------------------------------------------------- 烘焙角色材质
+// Blender 烘焙的 basecolor / ORM / normal 贴图；溶解、飘动、轮廓光与上面的超级材质一致。
+// emissive 颜色只用于受击闪光与状态光，自发光贴图单独叠加，互不干扰。
+const _white = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
+_white.needsUpdate = true;
+function patchBaked(material, perMat, glowMap) {
+  const glow = { value: glowMap || _white };
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, UBER_SHARED, perMat, { uGlowMap: glow });
+    bindProbe(shader, perMat.probe);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>
+attribute float flex;
+varying vec3 vModelPos;
+uniform float uTime; uniform float uSeed; uniform float uAir; uniform float uWind;`)
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvModelPos = position;')
+      .replace('#include <skinning_vertex>', UBER_VERT_FLEX);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', UBER_FRAG_HEAD.replace('varying float vSurface;', '').replace('varying vec4 vPbr;', '') + '\nuniform sampler2D uGlowMap; uniform vec3 uTint;\n' + PROBE_HEAD)
+      .replace('#include <lights_fragment_begin>', PROBE_BODY)
+      .replace('#include <map_fragment>', UBER_FRAG_MAP.slice(0, UBER_FRAG_MAP.indexOf('#ifdef USE_MAP')) + '#include <map_fragment>\ndiffuseColor.rgb *= uTint;')
+      // 非金属的粗糙度下限：皮肤疙瘩、绣线不再闪成白点
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nroughnessFactor = max( roughnessFactor, mix( 0.46, 0.2, metalnessFactor ) );')
+      .replace('#include <emissivemap_fragment>', `totalEmissiveRadiance += texture2D( uGlowMap, vMapUv ).rgb * 2.0 * ( 0.85 + 0.15 * sin( uTime * 4.0 + vModelPos.y * 3.0 ) ) * uPulse;
+totalEmissiveRadiance += uDissolveColor * ubEdge * 7.0;`)
+      .replace('#include <opaque_fragment>', UBER_FRAG_RIM);
+  };
+  material.customProgramCacheKey = () => 'baked-v3';
+  material.userData.uber = perMat;
+  return material;
+}
+
+function instantiateBaked(t, { ownMaterials = true, shadows = true } = {}) {
+  const root = new THREE.Group();
+  root.name = t.name;
+  const bones = t.bones.map((b) => { const o = new THREE.Bone(); o.name = b.name; return o; });
+  t.bones.forEach((b, i) => {
+    if (b.parent < 0) { bones[i].position.copy(b.pos); root.add(bones[i]); }
+    else { bones[i].position.copy(b.pos).sub(t.bones[b.parent].pos); bones[b.parent].add(bones[i]); }
+  });
+  const skeleton = new THREE.Skeleton(bones, t.inverses.map((m) => m.clone()));
+  const uber = makeUberUniforms();
+  uber.uTint = { value: new THREE.Color(1, 1, 1) };
+  Object.defineProperty(uber, 'probe', { value: makeProbeUniforms(), enumerable: false });
+  void ownMaterials;
+  const mat = patchBaked(new THREE.MeshStandardMaterial({ ...t.maps, roughness: 1, metalness: 1, side: THREE.DoubleSide, aoMapIntensity: 1 }), uber, t.glowMap);
+  const meshes = [];
+  for (const geo of [t.geo, t.lod]) {
+    if (!geo) continue;
+    const mesh = new THREE.SkinnedMesh(geo, mat);
+    mesh.bind(skeleton, new THREE.Matrix4());
+    // 程序动画幅度有限：用固定包围球做视锥剔除
+    mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, t.height * 0.5, 0), t.height * 1.1);
+    mesh.castShadow = shadows;
+    mesh.receiveShadow = true;
+    root.add(mesh);
+    meshes.push(mesh);
+  }
+  if (meshes[1]) meshes[1].visible = false;
+  const map = {};
+  bones.forEach((b) => { map[b.name] = b; });
+  const setLod = (far) => { if (meshes[1]) { meshes[0].visible = !far; meshes[1].visible = far; } };
+  return { root, bones: map, skeleton, meshes, materials: [mat], template: t, uber, setLod };
 }
 
 let _base = null;
@@ -324,6 +391,7 @@ export class RigBuilder {
 
 // ---------------------------------------------------------------- 实例化
 export function instantiate(template, { ownMaterials = true, shadows = true } = {}) {
+  if (template.baked) return instantiateBaked(template, { ownMaterials, shadows });
   const root = new THREE.Group();
   root.name = template.name;
   const bones = template.bones.map((b) => { const o = new THREE.Bone(); o.name = b.name; return o; });

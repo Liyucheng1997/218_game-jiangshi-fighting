@@ -1,7 +1,6 @@
 import * as THREE from 'three';
-import { softDotTexture, canvasTexture } from './gfx/textures.js';
-import { roundedBox, lathe } from './gfx/shapes.js';
-import { Audio } from './audio.js';
+import { softDotTexture } from './gfx/textures.js';
+import { getModel } from './gfx/models.js';
 
 // =====================================================================
 //  掉落物：阳气珠（GPU 点）、回春葫芦、镇尸宝箱
@@ -44,8 +43,20 @@ export class Pickups {
     this.points = new THREE.Points(g, this.mat);
     this.points.frustumCulled = false;
     scene.add(this.points);
+    this.groundAt = () => 0;
     this.items = [];   // { obj, kind, t }
-    this.gourdTex = canvasTexture(64, 64, (c) => { c.fillStyle = '#c8a040'; c.fillRect(0, 0, 64, 64); c.fillStyle = '#b01010'; c.fillRect(0, 26, 64, 12); });
+    this.dot = softDotTexture();
+    this.ringGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).translate(0, 0.03, 0);
+    this.beamGeo = new THREE.CylinderGeometry(0.16, 0.24, 9, 32, 1, true);
+    // 软边光柱：越靠轮廓越淡，向上渐隐
+    this.beamMat = new THREE.ShaderMaterial({
+      uniforms: { time: this.mat.uniforms.time },
+      vertexShader: `varying vec2 vU; varying float vF; void main(){ vU = uv; vec4 mv = modelViewMatrix * vec4(position, 1.0); vec3 n = normalize(normalMatrix * normal); vF = abs(dot(n, normalize(-mv.xyz))); gl_Position = projectionMatrix * mv; }`,
+      fragmentShader: `uniform float time; varying vec2 vU; varying float vF; void main(){ float a = pow(vF, 3.0) * pow(1.0 - vU.y, 1.6) * smoothstep(0.0, 0.06, vU.y); a *= 0.8 + 0.2 * sin(vU.y * 26.0 - time * 5.0); gl_FragColor = vec4(vec3(1.0, 0.78, 0.42) * a * 0.42, 1.0); }`,
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+    });
+    this.seamGeo = new THREE.BoxGeometry(0.815, 0.012, 0.51);
+    this.seamMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 1.9, 0.6) });
   }
 
   setViewportHeight(h) { this.mat.uniforms.scale.value = h * 0.8; }
@@ -83,51 +94,45 @@ export class Pickups {
     this.age[i] = 0;
   }
 
-  dropHeal(pos) {
+  // 模型 + 光晕 + 贴地光圈；glow 为柔光大小，光晕放在模型背后不遮细节
+  _prop(name, { h = 0, scale = 1, color, glow = 1.4, glowY = 0.4, op = 0.5 }) {
     const g = new THREE.Group();
-    const body = new THREE.Mesh(lathe([[0.001, 0], [0.14, 0.03], [0.17, 0.12], [0.1, 0.24], [0.08, 0.28], [0.12, 0.36], [0.1, 0.46], [0.03, 0.5]], 16),
-      new THREE.MeshStandardMaterial({ color: 0xc89040, roughness: 0.4, emissive: 0x301800 }));
-    g.add(body);
-    const band = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.015, 6, 16), new THREE.MeshStandardMaterial({ color: 0xc01010 }));
-    band.rotation.x = Math.PI / 2; band.position.y = 0.27; g.add(band);
-    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: softDotTexture(), color: 0x60ff90, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.6 }));
-    glow.scale.setScalar(1.1); glow.position.y = 0.25; g.add(glow);
-    g.position.set(pos.x, 0.1, pos.z);
-    g.scale.setScalar(1.3);
+    const src = getModel(name);
+    if (src) {
+      const m = src.clone(true);
+      m.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.material.envMapIntensity = 1.2; } });
+      m.scale.setScalar(scale); m.position.y = h;
+      g.add(m);
+    }
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.dot, color, blending: THREE.AdditiveBlending, depthWrite: false, opacity: op }));
+    s.scale.setScalar(glow); s.position.y = glowY; s.renderOrder = -1; g.add(s);
+    const ring = new THREE.Mesh(this.ringGeo, new THREE.MeshBasicMaterial({ map: this.dot, color, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }));
+    ring.scale.setScalar(glow * 1.25); g.add(ring);
+    g.userData.ring = ring;
+    return g;
+  }
+
+  dropHeal(pos) {
+    const g = this._prop('prop_gourd', { h: 0.12, scale: 1.35, color: 0x50d880, glow: 0.95, glowY: 0.34, op: 0.4 });
+    g.position.set(pos.x, 0, pos.z);
     this.scene.add(g);
     this.items.push({ obj: g, kind: 'heal', t: 0, life: 25 });
   }
 
   dropChest(pos) {
-    const g = new THREE.Group();
-    const wood = new THREE.MeshStandardMaterial({ color: 0x5a1a10, roughness: 0.5 });
-    const gold = new THREE.MeshStandardMaterial({ color: 0xe0b040, metalness: 0.9, roughness: 0.3, emissive: 0x402800 });
-    const base = new THREE.Mesh(roundedBox(0.8, 0.45, 0.55, 0.04), wood); base.position.y = 0.23; g.add(base);
-    const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.8, 16, 1, false, 0, Math.PI), wood);
-    lid.rotation.z = Math.PI / 2; lid.rotation.y = Math.PI / 2; lid.position.y = 0.45; g.add(lid);
-    for (const x of [-0.3, 0, 0.3]) { const b = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.5, 0.58), gold); b.position.set(x, 0.24, 0); g.add(b); }
-    const lock = new THREE.Mesh(roundedBox(0.14, 0.16, 0.05, 0.02), gold); lock.position.set(0, 0.42, 0.3); g.add(lock);
-    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: softDotTexture(), color: 0xffd060, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.7 }));
-    glow.scale.setScalar(1.4); glow.position.y = 0.45; g.add(glow);
+    const g = this._prop('prop_chest', { scale: 1.05, color: 0xffb040, glow: 1.7, glowY: 0.3, op: 0.35 });
+    // 盖缝里透出的金光
+    const seam = new THREE.Mesh(this.seamGeo, this.seamMat);
+    seam.position.y = 0.338; g.add(seam);
     g.position.set(pos.x, 0, pos.z);
     this.scene.add(g);
     this.items.push({ obj: g, kind: 'chest', t: 0, life: 999 });
   }
 
-  // 茅山残卷：发光卷轴 + 光柱
+  // 茅山残卷：悬空的卷轴 + 光柱
   dropScroll(pos, id) {
-    const g = new THREE.Group();
-    const paper = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.62, 16), new THREE.MeshStandardMaterial({ color: 0xe8d8b0, roughness: 0.8, emissive: 0x403010 }));
-    paper.rotation.z = Math.PI / 2; paper.position.y = 0.5; g.add(paper);
-    for (const x of [-0.34, 0.34]) {
-      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.08, 8), new THREE.MeshStandardMaterial({ color: 0x5a1a10, roughness: 0.6 }));
-      cap.rotation.z = Math.PI / 2; cap.position.set(x, 0.5, 0); g.add(cap);
-    }
-    const tie = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.012, 6, 16), new THREE.MeshStandardMaterial({ color: 0xc01818 }));
-    tie.rotation.y = Math.PI / 2; tie.position.y = 0.5; g.add(tie);
-    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: softDotTexture(), color: 0xffe8a0, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.9 }));
-    glow.scale.setScalar(1.6); glow.position.y = 0.5; g.add(glow);
-    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.35, 9, 16, 1, true), new THREE.MeshBasicMaterial({ color: 0xffe0a0, transparent: true, opacity: 0.18, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+    const g = this._prop('prop_scroll', { h: 0.95, scale: 1.1, color: 0xffd890, glow: 1.5, glowY: 0.95, op: 0.5 });
+    const beam = new THREE.Mesh(this.beamGeo, this.beamMat);
     beam.position.y = 4.5; g.add(beam);
     g.position.set(pos.x, 0, pos.z);
     this.scene.add(g);
@@ -182,8 +187,13 @@ export class Pickups {
     for (let i = this.items.length - 1; i >= 0; i--) {
       const it = this.items[i];
       it.t += dt;
-      it.obj.rotation.y += dt * (it.pull ? 8 : 1.5);
-      it.obj.position.y = (it.kind === 'chest' || it.kind === 'scroll' ? 0 : 0.15) + Math.abs(Math.sin(it.t * 2)) * 0.12 + (it.pull ? 0.6 : 0);
+      // 宝箱沉甸甸地落在地上，葫芦与残卷悬浮缓转
+      const chest = it.kind === 'chest';
+      if (it.t === dt) it.obj.rotation.y = Math.atan2(px - it.obj.position.x, pz - it.obj.position.z);
+      if (!chest || it.pull) it.obj.rotation.y += dt * (it.pull ? 8 : 1.1);
+      const fall = Math.min(1, it.t * 2.4), drop = chest ? (1 - fall * fall) * 1.6 + (fall >= 1 ? Math.max(0, Math.sin((it.t - 0.417) * 14)) * Math.exp(-(it.t - 0.417) * 7) * 0.12 : 0) : Math.sin(it.t * 2) * 0.05;
+      it.obj.position.y = this.groundAt(it.obj.position.x, it.obj.position.z, 0.6) + drop + (it.pull ? 0.6 : 0);
+      it.obj.userData.ring.material.opacity = 0.4 + Math.sin(it.t * 3) * 0.15;
       if (it.pull) {
         it.pullV = Math.min(16, (it.pullV || 1.5) + dt * 12);
         const ddx = px - it.obj.position.x, ddz = pz - it.obj.position.z, dl = Math.hypot(ddx, ddz) || 1;
@@ -217,5 +227,3 @@ export class Pickups {
     this.items.length = 0;
   }
 }
-
-void Audio;

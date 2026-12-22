@@ -12,7 +12,7 @@ export class HUD {
     this.root = $('hud');
     this.el = {};
     for (const id of ['xp-fill', 'lv-num', 'ch-name', 'wave-line', 'wave-fill', 'kills', 'gold', 'timer', 'bosses', 'feed', 'crosshair', 'hitm', 'dmgs',
-      'hp-num', 'hp-fill', 'hp-lag', 'shield', 'skills', 'ab-fu', 'ab-fu-n', 'ab-ult', 'ab-dash', 'wp-name', 'ammo', 'reload', 'slots', 'banner', 'toast', 'lowhp', 'burn', 'radar',
+      'hp-num', 'hp-fill', 'hp-lag', 'shield', 'skills', 'art0', 'art1', 'ab-ult', 'dash', 'synergy', 'pend', 'lvup', 'wp-name', 'wp-role', 'ammo', 'reload', 'slots', 'banner', 'toast', 'lowhp', 'burn', 'radar',
       'objective', 'diff-tag', 'combo', 'breath', 'elabels', 'dmgdir', 'stealth', 'perfect']) {
       this.el[id] = $(id);
     }
@@ -82,35 +82,72 @@ export class HUD {
     });
   }
 
-  abilities(fuCd, fuMax, fuN, ult, dashCd, dashMax) {
-    const fk = fuCd > 0 ? fuCd / fuMax : 0;
-    this.el['ab-fu'].querySelector('.cdm').style.height = (fk * 100).toFixed(0) + '%';
-    this.el['ab-fu'].classList.toggle('ready', fk <= 0);
-    this._set('fun', fuN, (v) => { this.el['ab-fu-n'].textContent = v > 1 ? '×' + v : ''; });
-    this.el['ab-ult'].querySelector('.cdm').style.height = (100 - ult).toFixed(0) + '%';
-    this.el['ab-ult'].classList.toggle('ready', ult >= 100);
-    const dk = dashCd / dashMax;
-    this.el['ab-dash'].querySelector('.cdm').style.height = (dk * 100).toFixed(0) + '%';
-    this.el['ab-dash'].classList.toggle('ready', dk <= 0);
-  }
-
-  weapon(def, ammo, reloading, owned, current) {
-    this._set('wn', def.name, (v) => { this.el['wp-name'].textContent = v; });
-    const a = def.melee ? '∞' : `${ammo.mag}<small> / ${def.mag}</small>`;
-    this._set('am', a, (v) => { this.el.ammo.innerHTML = v; });
-    this._set('ame', !def.melee && ammo.mag === 0, (v) => this.el.ammo.classList.toggle('empty', v));
-    this._set('rl', reloading, (v) => { this.el.reload.textContent = v ? '换弹中……' : ''; });
-    const names = { mauser: '驳壳', thompson: '汤姆逊', ak47: 'AK', shotgun: '猎枪', gatling: '加特林', sword: '桃木剑' };
-    const key = owned.join(',') + current;
-    this._set('sl', key, () => { this.el.slots.innerHTML = owned.map((w, i) => `<span class="${w === current ? 'on' : ''}">${i + 1} ${names[w]}</span>`).join(''); });
-  }
-
-  crosshair(spread) {
-    const s = Math.round(spread * 400);
-    this._set('ch', s, (v) => {
-      const c = this.el.crosshair;
-      c.style.width = c.style.height = 30 + v + 'px';
+  // 两式道术 + 大招 + 罡步充能
+  arts(slots, ult, dash, dashMax, dashK) {
+    slots.forEach((a, i) => {
+      const el = this.el['art' + i];
+      if (!el) return;
+      this._set('art' + i, a.id + a.level + a.evo, () => {
+        el.style.setProperty('--art', a.color);
+        el.querySelector('.gl').textContent = a.glyph;
+        el.querySelector('.an').textContent = a.name;
+        el.querySelector('.al').textContent = '◆'.repeat(a.level);
+        el.classList.toggle('evo', a.evo);
+      });
+      const ready = a.charges > 0;
+      const k = a.charges >= a.maxCharges ? 1 : 1 - a.cd / a.cdMax;
+      el.style.setProperty('--k', (ready && a.maxCharges === 1 ? 1 : k).toFixed(3));
+      this._set('artr' + i, ready, (v) => el.classList.toggle('ready', v));
+      this._set('artc' + i, ready ? (a.maxCharges > 1 ? '×' + a.charges : '') : Math.ceil(a.cd), (v) => { el.querySelector('.cnt').textContent = v; });
     });
+    this.el['ab-ult'].style.setProperty('--k', (ult / 100).toFixed(3));
+    this._set('ultr', ult >= 100, (v) => this.el['ab-ult'].classList.toggle('ready', v));
+    this._set('dsh', dash + '/' + dashMax, () => { this.el.dash.innerHTML = Array.from({ length: dashMax }, (_, i) => `<i class="${i < dash ? 'on' : ''}"><b></b></i>`).join(''); this._dashEls = this.el.dash.querySelectorAll('i'); });
+    if (dash < dashMax && this._dashEls?.[dash]) this._dashEls[dash].firstChild.style.width = Math.max(0, Math.min(1, dashK)) * 100 + '%';
+  }
+
+  _pulse(el, cls, ms) { if (!el) return; el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); clearTimeout(el['_t' + cls]); el['_t' + cls] = setTimeout(() => el.classList.remove(cls), ms); }
+  artReady(id) { for (let i = 0; i < 2; i++) if (this._cache['art' + i]?.startsWith(id)) this._pulse(this.el['art' + i], 'pop', 420); }
+  artDenied(i) { this._pulse(i === 2 ? this.el['ab-ult'] : this.el['art' + i], 'deny', 300); }
+  artCast(i) { this._pulse(this.el['art' + i], 'cast', 260); }
+
+  synergy(name) {
+    const el = this.el.synergy;
+    el.textContent = '连携　' + name;
+    this._pulse(el, 'on', 1300);
+  }
+
+  levelUp(lv, pending) {
+    this.el.lvup.innerHTML = `道行 <b>${lv}</b> 重<span>波次结束后参悟</span>`;
+    this._pulse(this.el.lvup, 'on', 1900);
+    void pending;
+  }
+  pending(n) { this._set('pend', n, (v) => { this.el.pend.textContent = v > 0 ? `待参悟 ×${v}` : ''; }); }
+  healPulse() { this._pulse(this.el['hp-fill'].parentElement, 'heal', 500); }
+
+  weapon(def, ammo, reloadK, owned, current, levels = {}) {
+    this._set('wn', def.name + (levels[current] || 0), () => { this.el['wp-name'].innerHTML = def.name + (levels[current] ? `<sup>${'◆'.repeat(levels[current])}</sup>` : ''); this.el['wp-role'].textContent = def.role || ''; });
+    const a = def.melee ? '—' : `${ammo.mag}<small> / ${def.mag}</small>`;
+    this._set('am', a, (v) => { this.el.ammo.innerHTML = v; });
+    this._set('ame', !def.melee && ammo.mag <= Math.max(1, def.mag * 0.2), (v) => this.el.ammo.classList.toggle('empty', v));
+    const rl = reloadK >= 0;
+    this._set('rl', rl, (v) => this.el.reload.classList.toggle('on', v));
+    if (rl) this.el.reload.style.setProperty('--k', reloadK.toFixed(3));
+    const names = { mauser: '驳壳', thompson: '汤姆逊', hanyang: '汉阳', shotgun: '猎枪', gatling: '格林', sword: '桃木剑' };
+    const key = owned.join(',') + current;
+    this._set('sl', key, () => { this.el.slots.innerHTML = owned.map((w, i) => `<span class="${w === current ? 'on' : ''}"><em>${i + 1}</em>${names[w]}</span>`).join(''); });
+  }
+
+  // 准星按真实散布角缩放；机瞄时淡出，霰弹显示圆环
+  crosshair(spread, ads = 0, def = {}, fov = 66) {
+    const px = Math.tan(spread) / Math.tan(fov * Math.PI / 360) * innerHeight / 2;
+    const s = Math.round(px * 2 + 10);
+    const c = this.el.crosshair;
+    this._set('ch', s, (v) => { c.style.width = c.style.height = v + 'px'; });
+    const kind = def.melee ? 'melee' : def.pellets ? 'ring' : '';
+    this._set('chk', kind, (v) => { c.className = v; });
+    const o = def.pellets || def.melee ? 1 : Math.max(0, 1 - ads * 1.6);
+    this._set('cho', Math.round(o * 20), (v) => { c.style.opacity = v / 20; });
   }
 
   hit(head, kill, blocked = false) {

@@ -160,11 +160,11 @@ export const CHAPTERS = [
     ],
     boss: ['hou'], bossName: '犼 · 僵尸之王', bossEscort: { hairy: 2, flying: 2 },
     ambience: {
-      skyTop: 0x0a0204, skyHorizon: 0x3a0c08, moonColor: 0xff5a3a, moonLight: 0xff7a5c, moonIntensity: 1.2, moonSize: 0.075,
+      skyTop: 0x0a0204, skyHorizon: 0x3a0c08, moonColor: 0xff5a3a, moonLight: 0xff9c80, moonIntensity: 1.2, moonSize: 0.075,
       fog: 0x1c0806, fogDensity: 0.019, hemiSky: 0xc08070, hemiGround: 0x2a0e08, hemi: 0.42, cloud: 0x3a1410, sets: ['embers', 'cracks', 'gate'],
-      ghostFire: 0xff8a50, mist: 0xffb0a0, mountain: 0x140404,
+      lampTint: 0xffb090, lampK: 1.1, ghostFire: 0xff8a50, mist: 0xffb0a0, mountain: 0x140404,
       envIntensity: 0.75, wet: 0.1, rim: 0xff5a3a, rimK: 0.6, warmLights: 2.2, envGround: 0x501008, audio: 'underworld', grass: 0x8a4a3a,
-      grade: { saturation: 1.08, contrast: 1.12, shadow: 0x4a1020, high: 0xffa060, bloom: 0.65, rays: 1.5, raysColor: 0xff7050 },
+      grade: { saturation: 0.95, contrast: 1.12, shadow: 0x4a1020, high: 0xffa060, bloom: 0.65, rays: 1.5, raysColor: 0xff7050 },
     },
   },
 ];
@@ -178,11 +178,11 @@ CHAPTERS.push({
   ],
   boss: ['sorcerer'], bossName: '玄阴子 · 逆天邪道', bossEscort: { soldier: 4 }, bossAt: [0, -12],
   ambience: {
-    skyTop: 0x08030e, skyHorizon: 0x2a0a30, moonColor: 0xff5a8a, moonLight: 0xc08aff, moonIntensity: 1.05, moonSize: 0.07,
+    skyTop: 0x07040e, skyHorizon: 0x1e0c2a, moonColor: 0xc25a74, moonLight: 0xb09ae8, moonIntensity: 1.05, moonSize: 0.07,
     fog: 0x150818, fogDensity: 0.02, hemiSky: 0xa080c0, hemiGround: 0x200a20, hemi: 0.4, cloud: 0x2a0c34, sets: ['embers', 'cracks', 'gate'],
-    ghostFire: 0xc080ff, mist: 0xd0a0ff, mountain: 0x0c040e,
+    lampTint: 0xffa8b8, lampK: 0.95, ghostFire: 0xc080ff, mist: 0xd0a0ff, mountain: 0x0c040e,
     envIntensity: 0.7, wet: 0.15, rim: 0xb070ff, rimK: 0.62, warmLights: 1.4, envGround: 0x300a30, audio: 'gate', eclipse: 1, grass: 0x6a4a6a,
-    grade: { saturation: 1.05, contrast: 1.14, shadow: 0x2a1048, high: 0xff7050, bloom: 0.7, rays: 1.6, raysColor: 0xc070ff },
+    grade: { saturation: 0.90, contrast: 1.14, shadow: 0x2a1048, high: 0xff7050, bloom: 0.7, rays: 1.6, raysColor: 0xc070ff },
   },
 });
 
@@ -223,11 +223,11 @@ export const UPGRADES = {
   hp: { name: '铜皮铁骨', desc: '初始生命 +15', max: 5, base: 120, growth: 1.6, icon: '🛡' },
   spd: { name: '轻功提纵', desc: '移动速度 +5%', max: 5, base: 120, growth: 1.6, icon: '🦶' },
   dmg: { name: '百步穿杨', desc: '枪械伤害 +7%', max: 5, base: 160, growth: 1.6, icon: '🎯' },
-  fu: { name: '敕令真火', desc: '火符伤害 +25 · 冷却 -0.6s', max: 5, base: 150, growth: 1.6, icon: '🔥' },
+  fu: { name: '道法精深', desc: '道术伤害 +6% · 冷却 -2%', max: 5, base: 150, growth: 1.6, icon: '🔥' },
   xp: { name: '悟性通达', desc: '阳气珠经验 +8%', max: 5, base: 140, growth: 1.6, icon: '📿' },
-  luck: { name: '福缘深厚', desc: '每局重掷 +1、稀有道法几率提升', max: 3, base: 300, growth: 2.0, icon: '🍀' },
+  luck: { name: '福缘深厚', desc: '每局重掷 +1、高品抉择几率提升', max: 3, base: 300, growth: 2.0, icon: '🍀' },
   breath: { name: '龟息功', desc: '闭气时长 +0.8 秒', max: 3, base: 180, growth: 1.7, icon: '🐢' },
-  dash: { name: '踏罡步斗', desc: '罡步冷却 -0.2 秒', max: 3, base: 200, growth: 1.7, icon: '💨' },
+  dash: { name: '踏罡步斗', desc: '罡步回复快 0.2 秒', max: 3, base: 200, growth: 1.7, icon: '💨' },
 };
 
 export function upgradeCost(key, level) {

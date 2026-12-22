@@ -16,6 +16,7 @@ export class Director {
     this.onBossStart = null;     // (chapter, bosses, name)
     this.onChapterClear = null;  // (chapter)
     this.onHorde = null;         // (dirName, pos)
+    this.onRest = null;          // (chapter, waveIdx) 一波清完，进入调息
     this.mode = DIFFICULTY.normal;
     this.reset();
   }
@@ -120,6 +121,16 @@ export class Director {
     return new THREE.Vector3(-ppos.x * 0.8 || 20, 0, -ppos.z * 0.8 || 20);
   }
 
+  // 调息结束：开下一波或请出首领
+  next() {
+    if (this.phase !== 'rest') return;
+    if (this.endless) {
+      this.endlessN++;
+      if (this.endlessN % 3 === 0) this._startBoss(); else this._startWave();
+    } else if (this.wave + 1 < this.chapterDef.waves.length) { this.wave++; this._startWave(); }
+    else this._startBoss();
+  }
+
   spawnOne(type, ppos = new THREE.Vector3(), opt = {}) {
     const p = opt.at || this.pickSpawn(ppos, opt.side ?? -1);
     return this.enemies.spawn(type, p, opt);
@@ -154,7 +165,7 @@ export class Director {
   }
 
   update(dt, ppos, hpFrac = 1) {
-    if (this.phase === 'idle' || this.phase === 'cleared' || this.paused) return;
+    if (this.phase === 'idle' || this.phase === 'cleared' || this.phase === 'rest' || this.paused) return;
     this.runTime += dt;
     const tempoK = this._tempo(dt, ppos, hpFrac);
     const M = this.mode;
@@ -162,8 +173,8 @@ export class Director {
       const w = this.waveDef;
       this.waveT += dt;
       const rateK = 1 + this.waveT / w.dur * 0.35;
-      this.acc += w.rate * rateK * dt * (this.endless ? 1 + this.endlessN * 0.08 : 1) * M.spawn * tempoK;
-      const maxAlive = Math.round((this.endless ? w.max + this.endlessN * 3 : w.max) * Math.min(1.25, M.spawn));
+      this.acc += w.rate * 0.72 * rateK * dt * (this.endless ? 1 + this.endlessN * 0.08 : 1) * M.spawn * tempoK;
+      const maxAlive = Math.round((this.endless ? w.max + this.endlessN * 2 : w.max) * 0.62 * Math.min(1.25, M.spawn));
       while (this.acc >= 1 && this.enemies.aliveCount < maxAlive) {
         this.acc -= 1;
         const type = this._pickType(w.pool);
@@ -190,7 +201,7 @@ export class Director {
         const e = ARENA_HALF - 3;
         const dirPos = [new THREE.Vector3(0, 0, -e), new THREE.Vector3(0, 0, e), new THREE.Vector3(-e, 0, 0), new THREE.Vector3(e, 0, 0)][side];
         this.onHorde?.(names[side], dirPos);
-        const n = Math.round((10 + this.chapter * 3 + (this.endless ? this.endlessN : 0)) * Math.min(1.3, M.spawn));
+        const n = Math.round((7 + this.chapter * 2 + (this.endless ? this.endlessN : 0)) * Math.min(1.3, M.spawn));
         for (let k = 0; k < n; k++) {
           this.enemies.later(2.5 + k * 0.12, () => {
             const t = this._pickType(w.pool);
@@ -198,24 +209,21 @@ export class Director {
           });
         }
       }
-      if (this.waveT >= w.dur) {
-        if (this.endless) {
-          this.endlessN++;
-          if (this.endlessN % 3 === 0) this._startBoss();
-          else this._startWave();
-        } else if (this.wave + 1 < this.chapterDef.waves.length) {
-          this.wave++;
-          this._startWave();
-        } else {
-          this._startBoss();
-        }
+      if (this.waveT >= w.dur) { this.phase = 'mop'; this.mopT = 0; }
+    } else if (this.phase === 'mop') {
+      // 清场：不再刷怪，剩余邪祟所剩无几即进入调息
+      this.mopT += dt;
+      if (this.enemies.aliveCount <= 0 || (this.mopT > 9 && this.enemies.aliveCount <= 3) || this.mopT > 24) {
+        this.phase = 'rest';
+        for (const e of this.enemies.list) if (e.alive && !e.dying) this.enemies.kill(e, { type: 'art' });
+        this.onRest?.(this.chapter, this.wave);
       }
     } else if (this.phase === 'boss') {
       const w = this.endless ? ENDLESS_WAVE : this.chapterDef.waves[this.chapterDef.waves.length - 1];
       this.acc += w.rate * 0.3 * dt * M.spawn * tempoK;
-      while (this.acc >= 1 && this.enemies.aliveCount < w.max * 0.45) { this.acc -= 1; this.spawnOne(this._pickType(w.pool), ppos); }
+      while (this.acc >= 1 && this.enemies.aliveCount < w.max * 0.24) { this.acc -= 1; this.spawnOne(this._pickType(w.pool), ppos); }
       if (this.bossList.every((b) => !b.alive || b.dying)) {
-        if (this.endless) { this.endlessN++; this._startWave(); }
+        if (this.endless) { this.phase = 'rest'; this.onRest?.(this.chapter, this.wave); }
         else { this.phase = 'cleared'; this.onChapterClear?.(this.chapter); }
       }
     }

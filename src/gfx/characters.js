@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RigBuilder } from './rig.js';
 import { REGION, FACE } from './textures.js';
+import { bakedCharacter } from './models.js';
 import {
   V, place, loft, limb, lathe, sphere, roundedBox, cyl, cone, torus,
   curvedPlane, tatters, braid, tube, claw, horn, hand, faceted,
@@ -1296,6 +1297,8 @@ export const CHARACTER_BUILDERS = {
 
 const _cache = {};
 export function getTemplate(id) {
+  const b = bakedCharacter(id);
+  if (b) return b;
   if (!_cache[id]) _cache[id] = CHARACTER_BUILDERS[id]();
   return _cache[id];
 }

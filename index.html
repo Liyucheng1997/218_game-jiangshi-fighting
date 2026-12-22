@@ -228,30 +228,68 @@
     .sk .lvl { position: absolute; right: 2px; bottom: 0; font-size: 10px; color: var(--gold2); text-shadow: 0 0 3px #000; }
 
     #bc { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); display: flex; gap: 14px; align-items: flex-end; }
-    .ab { position: relative; width: 58px; height: 58px; background: rgba(10,6,4,.78); border: 1px solid rgba(232,194,106,.55); display: flex; align-items: center; justify-content: center; font-size: 28px; overflow: hidden; }
-    .ab.ult { width: 74px; height: 74px; font-size: 34px; border-color: #ffd060; border-radius: 50%; }
-    .ab .cdm { position: absolute; left: 0; bottom: 0; width: 100%; background: rgba(0,0,0,.7); }
-    .ab .key { position: absolute; left: 3px; top: 1px; font-size: 11px; color: var(--gold2); z-index: 2; }
-    .ab .cnt { position: absolute; right: 4px; bottom: 2px; font-size: 11px; color: #fff; z-index: 2; }
-    .ab.ready { box-shadow: 0 0 16px rgba(255,170,60,.7); }
-    .ab.ult.ready { box-shadow: 0 0 26px rgba(255,210,90,.95); animation: pulse 1s infinite; }
-    @keyframes pulse { 50% { box-shadow: 0 0 40px rgba(255,220,120,1); } }
+    .art, .ab { --k: 1; --art: #e8c26a; position: relative; display: flex; align-items: center; justify-content: center; }
+    .art { width: 62px; height: 62px; transform: rotate(45deg); background: rgba(12,8,6,.62); border: 1px solid rgba(232,194,106,.35); transition: border-color .2s; }
+    .art::before { content: ''; position: absolute; inset: 3px; background: linear-gradient(0deg, color-mix(in srgb, var(--art) 55%, transparent) calc(var(--k) * 100%), transparent 0); opacity: .30; }
+    .art > * { transform: rotate(-45deg); }
+    .art .gl { font-family: var(--brush); font-size: 34px; line-height: 1; color: #857a66; transition: color .15s; }
+    .art.ready { border-color: var(--art); box-shadow: 0 0 14px color-mix(in srgb, var(--art) 45%, transparent), inset 0 0 12px color-mix(in srgb, var(--art) 22%, transparent); }
+    .art.ready .gl { color: #fff6de; text-shadow: 0 0 12px var(--art); }
+    .art.evo { border-width: 2px; }
+    .art .key, .ab .key { position: absolute; font-size: 11px; font-weight: 700; color: #1a120a; background: var(--gold2); width: 17px; height: 17px; display: flex; align-items: center; justify-content: center; border-radius: 2px; z-index: 3; }
+    .art .key { left: -9px; top: -9px; }
+    .ab .key { left: 50%; top: -8px; margin-left: -8px; }
+    .art .cnt { position: absolute; right: -6px; top: -7px; width: 24px; text-align: center; font-size: 14px; font-weight: 900; color: #fff; text-shadow: 0 1px 3px #000, 0 0 4px #000; }
+    .art .an { position: absolute; left: 74px; top: 74px; width: 100px; margin: -24px 0 0 -62px; transform-origin: 50% 50%; text-align: center; font-size: 11px; letter-spacing: 2px; color: #cdbf9e; text-shadow: 0 1px 3px #000; white-space: nowrap; }
+    .art .al { position: absolute; left: 0; bottom: -2px; font-size: 7px; letter-spacing: 1px; color: var(--art); transform: rotate(-45deg) translate(0, 0); }
+    .art.pop { animation: artpop .42s; } .art.cast { animation: artcast .26s; } .art.deny, .ab.deny { animation: deny .3s; }
+    @keyframes artpop { 0% { filter: brightness(1); } 35% { filter: brightness(2.6); transform: rotate(45deg) scale(1.16); } }
+    @keyframes artcast { 40% { transform: rotate(45deg) scale(.86); filter: brightness(2); } }
+    @keyframes deny { 25% { translate: -5px 0; } 50% { translate: 5px 0; } 75% { translate: -3px 0; } }
+    #ultw { display: flex; flex-direction: column; align-items: center; gap: 9px; margin: 0 26px; }
+    .ab.ult { width: 78px; height: 78px; border-radius: 50%; background: conic-gradient(#ffcf6a calc(var(--k) * 360deg), rgba(255,255,255,.10) 0); }
+    .ab.ult::after { content: ''; position: absolute; inset: 4px; border-radius: 50%; background: radial-gradient(circle, #2a150b, #0c0705); }
+    .ab.ult .gl { position: relative; z-index: 2; font-family: var(--brush); font-size: 40px; line-height: 1; color: #8a7a5a; }
+    .ab.ult.ready { box-shadow: 0 0 30px rgba(255,205,90,.75); animation: pulse 1.1s infinite; }
+    .ab.ult.ready .gl { color: #fff2c8; text-shadow: 0 0 16px #ffb040; }
+    @keyframes pulse { 50% { box-shadow: 0 0 46px rgba(255,220,120,1); } }
+    #dash { display: flex; gap: 5px; }
+    #dash i { width: 30px; height: 5px; background: rgba(0,0,0,.6); border: 1px solid rgba(160,214,255,.35); transform: skewX(-24deg); overflow: hidden; }
+    #dash i b { display: block; height: 100%; width: 0; background: rgba(150,205,240,.45); }
+    #dash i.on { background: #a8dcff; box-shadow: 0 0 8px rgba(140,210,255,.8); }
 
     #br { position: absolute; right: 26px; bottom: 22px; text-align: right; text-shadow: 0 2px 4px #000; }
     #wp-name { font-family: var(--brush); font-size: 28px; letter-spacing: 6px; color: #f4e2b8; }
     #ammo { font-size: 44px; font-weight: 900; font-style: italic; line-height: 1; color: #fff0d0; }
     #ammo small { font-size: 18px; color: #b8a888; font-weight: 600; }
     #ammo.empty { color: #ff5a40; }
-    #reload { font-size: 13px; color: #ffcc60; letter-spacing: 3px; height: 18px; }
+    #reload { --k: 0; position: absolute; left: 50%; top: calc(50% + 34px); width: 86px; height: 3px; margin-left: -43px; background: rgba(0,0,0,.55); opacity: 0; transition: opacity .12s; }
+    #reload.on { opacity: 1; }
+    #reload i { display: block; height: 100%; width: calc(var(--k) * 100%); background: #ffe2a0; box-shadow: 0 0 6px rgba(255,200,100,.8); }
+    #wp-role { font-size: 11px; letter-spacing: 3px; color: #a8987a; }
+    #wp-name sup { font-size: 9px; letter-spacing: 1px; color: var(--gold); margin-left: 6px; }
+    #synergy { position: absolute; left: 50%; top: calc(50% + 74px); transform: translateX(-50%); font-family: var(--brush); font-size: 30px; letter-spacing: 6px; color: #ffe6a8; text-shadow: 0 0 18px rgba(255,150,50,.9), 0 2px 4px #000; opacity: 0; white-space: nowrap; }
+    #synergy.on { animation: syn 1.3s; }
+    @keyframes syn { 0% { opacity: 0; letter-spacing: 22px; } 14% { opacity: 1; letter-spacing: 6px; } 70% { opacity: 1; } 100% { opacity: 0; } }
+    #lvup { position: absolute; left: 24px; top: 78px; font-family: var(--brush); font-size: 24px; letter-spacing: 4px; color: #ffe2a0; text-shadow: 0 0 16px rgba(255,170,60,.8), 0 2px 4px #000; opacity: 0; }
+    #lvup b { font-weight: 400; font-size: 34px; } #lvup span { display: block; font-family: var(--serif); font-size: 11px; letter-spacing: 3px; color: #c8b890; }
+    #lvup.on { animation: syn2 1.9s; }
+    @keyframes syn2 { 0% { opacity: 0; transform: translateX(-24px); } 12% { opacity: 1; transform: none; } 78% { opacity: 1; } 100% { opacity: 0; } }
+    #pend { position: absolute; left: 104px; top: 22px; font-size: 12px; letter-spacing: 2px; color: #ffcf6a; text-shadow: 0 1px 3px #000; }
+    #hp-bar.heal { box-shadow: 0 0 16px rgba(120,255,160,.9); }
     #slots { display: flex; gap: 5px; justify-content: flex-end; margin-top: 8px; }
     #slots span { padding: 3px 9px; font-size: 12px; background: rgba(0,0,0,.5); border: 1px solid rgba(255,255,255,.18); color: #9a8c74; }
+    #slots span em { font-style: normal; font-size: 10px; margin-right: 5px; color: #8a7a5a; }
     #slots span.on { border-color: var(--gold); color: #fff0d0; background: rgba(120,40,14,.55); }
 
     #crosshair { position: absolute; left: 50%; top: 50%; width: 30px; height: 30px; transform: translate(-50%,-50%); }
-    #crosshair i { position: absolute; background: rgba(255,240,200,.9); box-shadow: 0 0 3px #000; transition: all .06s; }
-    #crosshair .t { left: 14px; top: 0; width: 2px; height: 8px; } #crosshair .b { left: 14px; bottom: 0; width: 2px; height: 8px; }
-    #crosshair .l { top: 14px; left: 0; width: 8px; height: 2px; } #crosshair .r { top: 14px; right: 0; width: 8px; height: 2px; }
-    #crosshair .d { left: 14px; top: 14px; width: 2px; height: 2px; }
+    #crosshair i { position: absolute; background: rgba(255,250,232,.95); box-shadow: 0 0 2px rgba(0,0,0,.95), 0 0 1px #000; }
+    #crosshair .t, #crosshair .b { left: 50%; width: 2px; height: 7px; margin-left: -1px; } #crosshair .t { top: -5px; } #crosshair .b { bottom: -5px; }
+    #crosshair .l, #crosshair .r { top: 50%; width: 7px; height: 2px; margin-top: -1px; } #crosshair .l { left: -5px; } #crosshair .r { right: -5px; }
+    #crosshair .d { left: 50%; top: 50%; width: 2px; height: 2px; margin: -1px 0 0 -1px; }
+    #crosshair.ring { border: 1.5px solid rgba(255,250,232,.75); border-radius: 50%; box-shadow: 0 0 3px rgba(0,0,0,.8); }
+    #crosshair.ring i:not(.d), #crosshair.melee i:not(.d) { display: none; }
+    #crosshair.melee .d { width: 5px; height: 5px; margin: -2.5px 0 0 -2.5px; border-radius: 50%; }
     #hitm { position: absolute; left: 50%; top: 50%; width: 36px; height: 36px; transform: translate(-50%,-50%) rotate(45deg); opacity: 0; transition: opacity .1s; }
     #hitm i { position: absolute; background: #fff; }
     #hitm .a { left: 17px; top: 0; width: 2px; height: 10px; } #hitm .b { left: 17px; bottom: 0; width: 2px; height: 10px; }
@@ -322,7 +360,10 @@
     .card .rar { font-size: 12px; letter-spacing: 4px; color: var(--rc); }
     .card .kind { position: absolute; left: 12px; top: 10px; font-size: 11px; color: #8a7a5a; letter-spacing: 2px; }
     .card .num { position: absolute; right: 12px; top: 8px; font-size: 13px; color: #6a5a40; }
-    .card .ic { font-size: 62px; margin: 16px 0 10px; filter: drop-shadow(0 0 16px var(--rc)); }
+    .card .ic { position: relative; width: 78px; height: 78px; margin: 26px auto 22px; display: flex; align-items: center; justify-content: center; font-family: var(--brush); font-size: 52px; line-height: 1; color: #fff6e0; text-shadow: 0 0 18px var(--art, var(--rc)); }
+    .card .ic::before { content: ''; position: absolute; inset: 0; transform: rotate(45deg); border: 1px solid var(--art, var(--rc)); background: color-mix(in srgb, var(--art, var(--rc)) 16%, #0c0806); box-shadow: 0 0 24px color-mix(in srgb, var(--art, var(--rc)) 40%, transparent), inset 0 0 18px color-mix(in srgb, var(--art, var(--rc)) 26%, transparent); z-index: -1; }
+    .card { isolation: isolate; }
+    .card .ex { margin-top: 12px; padding-top: 10px; border-top: 1px dashed rgba(232,194,106,.28); font-size: 12.5px; line-height: 1.7; color: var(--art, #e8c26a); }
     .card .nm { font-family: var(--brush); font-size: 30px; letter-spacing: 4px; color: #fff0d0; }
     .card .lvs { margin: 6px 0 12px; font-size: 14px; letter-spacing: 3px; color: var(--gold); }
     .card .ds { font-size: 14px; line-height: 1.8; color: #d8ccb0; }
@@ -410,7 +451,7 @@
 
   <div class="screen hidden" id="menu">
     <div class="title">真理斗僵尸</div>
-    <div class="subtitle"><span>茅山伏魔录</span><span class="ver">v1.2</span></div>
+    <div class="subtitle"><span>茅山伏魔录</span><span class="ver">v2.0</span></div>
     <div class="menu-btns">
       <div class="btn" id="m-start">开始除祟</div>
       <div class="btn ghost" id="m-upgrade">道长修行</div>
@@ -422,7 +463,7 @@
       <div class="btn ghost" id="m-credits">制作人员</div>
     </div>
     <div class="menu-foot" id="menu-foot"></div>
-    <div id="menu-tip">所有角色、枪械、场景、音乐均由代码实时生成 · Three.js · Web Audio</div>
+    <div id="menu-tip">模型以 Blender 脚本雕刻烘焙 · 音乐音效实时合成 · Three.js</div>
   </div>
 
   <div class="screen dim hidden" id="diff">
@@ -461,7 +502,7 @@
       <div class="tabs" id="set-tabs"><span data-t="video" class="on">画面</span><span data-t="audio">声音</span><span data-t="game">操作</span><span data-t="access">辅助</span></div>
       <div data-tab="video">
         <div class="set-row">画质 <div class="seg" id="s-quality"><span data-v="low">流畅</span><span data-v="medium">均衡</span><span data-v="high">精美</span><span data-v="ultra">极致</span></div></div>
-        <div class="set-row">视野 FOV <input type="range" id="s-fov" min="60" max="100" step="1" /></div>
+        <div class="set-row">视野 FOV <input type="range" id="s-fov" min="55" max="90" step="1" /></div>
         <div class="set-row">默认视角 <div class="seg" id="s-view"><span data-v="tps">第三人称</span><span data-v="fps">第一人称</span></div></div>
       </div>
       <div data-tab="audio" class="hidden">
@@ -472,6 +513,8 @@
         <div class="set-row">人声 <input type="range" id="s-voice" min="0" max="1" step="0.05" /></div>
       </div>
       <div data-tab="game" class="hidden">
+        <div class="set-row">机瞄方式 <div class="seg" id="s-toggleAim"><span data-v="0">按住</span><span data-v="1">切换</span></div></div>
+        <div class="set-row">步伐晃动 <input type="range" id="s-bob" min="0" max="1.2" step="0.1" /></div>
         <div class="set-row">鼠标灵敏度 <input type="range" id="s-sens" min="0.3" max="2.5" step="0.05" /></div>
         <div class="set-row">屏幕震动 <input type="range" id="s-shake" min="0" max="1.5" step="0.1" /></div>
       </div>
@@ -489,18 +532,21 @@
       <i class="corner tl"></i><i class="corner tr"></i><i class="corner bl"></i><i class="corner br"></i>
       <h2>操作说明</h2>
       <div class="help-grid">
-        <div class="k">W A S D</div><div>移动　·　Shift 疾跑　·　空格 跳跃</div>
-        <div class="k">鼠标左键</div><div>射击 / 挥剑</div>
-        <div class="k">右键 / Q</div><div>掷出火符（抛物线，落地爆出真火）</div>
-        <div class="k">E</div><div>罡步冲刺（无敌）。在敌人出手瞬间闪避 → <b style="color:#8ec8ff">灵台清明</b></div>
+        <div class="k">W A S D</div><div>移动　·　空格 跳跃　·　按住 Shift 疾跑</div>
+        <div class="k">Shift</div><div><b style="color:#8ec8ff">罡步</b>：瞬身闪避，可储存两次。在敌人出手瞬间闪过 → 灵台清明（子弹时间）</div>
+        <div class="k">左键 / 右键</div><div>射击 / 举枪机瞄（持剑时右键突进一刺）</div>
+        <div class="k">Q / E</div><div>两式道术：左手掐诀，不耽误右手开枪；朝准星方向施放</div>
+        <div class="k">V / 鼠标中键</div><div>拔剑快斩，可斩落飞来的鬼火</div>
+        <div class="k">F</div><div>天师降魔：蓄满后天雷劈遍全场</div>
+        <div class="k">R · 1~6 · X</div><div>换弹　·　切换武器（滚轮亦可）　·　换回上一把</div>
         <div class="k">按住 C</div><div>闭气：僵尸嗅不到人气，暂失踪迹（不影响鬼怪与首领）</div>
-        <div class="k">F</div><div>天师降魔：击杀蓄满后，天雷劈遍全场</div>
-        <div class="k">1 ~ 6 / 滚轮</div><div>切换武器　·　R 换弹　·　V 切换视角</div>
+        <div class="k">T</div><div>第一 / 第三人称</div>
         <div class="k">Esc</div><div>暂停　·　对白中：空格继续 / Esc 跳过</div>
-        <div class="k">手柄</div><div>左摇杆移动 · 右摇杆视角 · RT 射击 · LT 火符 · A 跳 · B 罡步 · X 换弹 · Y 降魔 · LB/RB 换枪 · R3 闭气（含瞄准辅助）</div>
+        <div class="k">手柄</div><div>左摇杆移动 · 右摇杆视角 · RT 射击 · LT 机瞄 · LB/RB 道术 · A 跳 · B 罡步 · X 换弹 · Y 换武器 · R3 快斩 · 十字上 降魔 · 十字下 闭气</div>
       </div>
       <div class="help-note">
-        · 诛杀邪祟掉落<b style="color:#ffd060">阳气珠</b>；道行升级时三选一。连斩越高，阳气越盛。<br/>
+        · 诛杀邪祟掉落<b style="color:#ffd060">阳气珠</b>；道行在波次之间的<b style="color:#ffd060">调息</b>时参悟，战斗中不会打断你。<br/>
+        · 道术彼此<b style="color:#ffd060">连携</b>：定身后开枪增伤；雷击燃烧者爆燃；火符点燃糯米阵；墨线导雷。<br/>
         · 地上发光的纹样是预兆：<b style="color:#ff8060">填满之时便是落下之刻</b>。首领的<b style="color:#ffe080">破绽</b>槽满会跪地，伤害大增。<br/>
         · 精英怪头顶写着词缀；阴兵持盾挡正面枪弹。精英偶尔掉落<b style="color:#ffc040">茅山残卷</b>——集齐七卷，或可改写结局。
       </div>
@@ -568,6 +614,10 @@
     <div id="crosshair"><i class="t"></i><i class="b"></i><i class="l"></i><i class="r"></i><i class="d"></i></div>
     <div id="hitm"><i class="a"></i><i class="b"></i><i class="c"></i><i class="d"></i></div>
     <div id="breath"><i></i><span>闭 气</span></div>
+    <div id="reload"><i></i></div>
+    <div id="synergy"></div>
+    <div id="lvup"></div>
+    <div id="pend"></div>
     <div id="dmgs"></div>
     <div id="combo"><div class="cg"></div><div class="cn">0</div><div class="cl">连斩</div><div class="ct"><i></i></div></div>
     <div id="bl">
@@ -576,14 +626,14 @@
       <div id="skills"></div>
     </div>
     <div id="bc">
-      <div class="ab" id="ab-fu"><span class="key">Q</span>📜<div class="cdm"></div><span class="cnt" id="ab-fu-n"></span></div>
-      <div class="ab ult" id="ab-ult"><span class="key">F</span>☯<div class="cdm"></div></div>
-      <div class="ab" id="ab-dash"><span class="key">E</span>💨<div class="cdm"></div></div>
+      <div class="art" id="art0"><span class="key">Q</span><div class="gl">火</div><span class="cnt"></span><div class="al"></div><div class="an"></div></div>
+      <div id="ultw"><div class="ab ult" id="ab-ult"><span class="key">F</span><div class="gl">敕</div></div><div id="dash"></div></div>
+      <div class="art" id="art1"><span class="key">E</span><div class="gl">定</div><span class="cnt"></span><div class="al"></div><div class="an"></div></div>
     </div>
     <div id="br">
+      <div id="wp-role"></div>
       <div id="wp-name">驳壳枪</div>
-      <div id="ammo">20 <small>/ ∞</small></div>
-      <div id="reload"></div>
+      <div id="ammo">10 <small>/ 10</small></div>
       <div id="slots"></div>
     </div>
     <div id="banner"><div class="bt"></div><div class="bs"></div></div>

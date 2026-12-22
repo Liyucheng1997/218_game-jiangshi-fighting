@@ -14,8 +14,8 @@ export class Progress {
       lastDiff: 'normal',
       settings: {
         master: 1, sfx: 0.6, music: 0.45, amb: 0.55, voice: 0.6,
-        sens: 1, quality: 'high', view: 'tps', fov: 75,
-        shake: 1, dmgNums: true, gore: true, subs: true,
+        sens: 1, quality: 'high', view: 'fps', fov: 66, bob: 1, toggleAim: false,
+        shake: 1, dmgNums: true, gore: true, subs: true, v2: true,
       },
     };
     try {
@@ -28,6 +28,8 @@ export class Progress {
         this.data.runs = d.runs || 0;
         this.data.cleared = !!d.cleared;
         this.data.lastDiff = d.lastDiff || 'normal';
+        // v2：手感重做，旧档的视角与视野换成新默认（之后仍可自行修改）
+        if (!d.settings?.v2) { this.data.settings.v2 = true; this.data.settings.view = 'fps'; this.data.settings.fov = 66; }
       }
     } catch (e) { /* 损坏存档忽略 */ }
   }

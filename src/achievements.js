@@ -22,7 +22,7 @@ export const ACHIEVEMENTS = [
   { id: 'nohit', name: '片叶不沾身', desc: '首领战中毫发无伤地击败首领', icon: '🍃' },
   { id: 'breath', name: '龟息', desc: '单局内闭气让 20 只僵尸失去踪迹', icon: '🐢' },
   { id: 'evo', name: '道法进阶', desc: '习得任一进阶道法', icon: '🌩' },
-  { id: 'evo4', name: '万法归宗', desc: '单局习得全部四种进阶道法', icon: '✨' },
+  { id: 'evo4', name: '万法归宗', desc: '单局将两式道术都修至进阶', icon: '✨' },
   { id: 'ult30', name: '五雷轰顶', desc: '一次天师降魔击杀 30 只邪祟', icon: '⛈' },
   { id: 'endless10', name: '轮回不息', desc: '无尽轮回达到第 10 轮', icon: '♾' },
   { id: 'codex', name: '百鬼夜行', desc: '在实战中见过所有邪祟', icon: '📖' },

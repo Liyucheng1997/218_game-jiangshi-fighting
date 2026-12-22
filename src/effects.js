@@ -214,6 +214,25 @@ void main(){
   vV = normalize(-mv.xyz);
   gl_Position = projectionMatrix * mv;
 }`;
+const BOLT_VERT = `
+attribute vec3 dir; attribute vec2 info; varying float vS;
+void main(){
+  vS = info.x;
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vec3 d = normalize(mat3(modelViewMatrix) * dir);
+  vec3 side = normalize(cross(d, normalize(-mv.xyz)));
+  // 远处也至少保留约一像素半的芯
+  float w = clamp(info.y * 2.6, -mv.z * 0.006, -mv.z * 0.03);
+  mv.xyz += side * info.x * w;
+  gl_Position = projectionMatrix * mv;
+}`;
+const BOLT_FRAG = `
+uniform vec3 color; uniform float op; varying float vS;
+void main(){
+  float d = abs(vS);
+  float core = smoothstep(0.16, 0.05, d), glow = pow(1.0 - d, 3.0);
+  gl_FragColor = vec4((vec3(1.0) * core * 3.2 + color * glow * 0.75) * op, 1.0);
+}`;
 const PILLAR_FRAG = `
 uniform vec3 color; uniform float opacity; uniform float time; uniform sampler2D noise;
 varying vec3 vN; varying vec3 vV; varying vec2 vUv;
@@ -238,6 +257,8 @@ void main(){
   float inner = smoothstep(rc - w * 7.0, rc, r) * step(r, rc);
   gl_FragColor = vec4(color * 1.4, (edge + inner * inner * 0.35) * opacity);
 }`;
+
+const _up = new THREE.Vector3(0, 1, 0), _fz = new THREE.Vector3(0, 0, 1), _hq = new THREE.Quaternion(), _hm = new THREE.Matrix4(), _hp = new THREE.Vector3(), _hs = new THREE.Vector3();
 
 export class Effects {
   constructor(scene) {
@@ -279,7 +300,7 @@ export class Effects {
     const dgeo = new THREE.PlaneGeometry(1, 1);
     dgeo.rotateX(-Math.PI / 2);
     this.decals = new THREE.InstancedMesh(dgeo, new THREE.MeshStandardMaterial({
-      map: splatTexture(), transparent: true, depthWrite: false, roughness: 0.22, metalness: 0.0,
+      map: splatTexture(), transparent: true, depthWrite: false, roughness: 0.5, metalness: 0.0,
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
     }), this.DECALS);
     this.decals.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -320,7 +341,7 @@ export class Effects {
     if (this.decals.instanceColor) this.decals.instanceColor.needsUpdate = true;
   }
 
-  clearDecals() { this.decals.count = 0; this._decalI = 0; }
+  clearDecals() { this.decals.count = 0; this._decalI = 0; if (this.holes) { this.holes.count = 0; this._holeI = 0; } }
 
   // ---------------------------------------------------------------- 预警
   telegraphMesh(shape, color, extra = {}) {
@@ -431,6 +452,32 @@ export class Effects {
     this.norm.emit(p.x, p.y, p.z, 0, 0.5, 0, 0.5, 0.5, 0.5, 0.3, 0.5, 0, 1, 0.8, 0.4);
   }
 
+  // 子弹命中墙、地：火星 + 碎屑 + 弹孔
+  impact(p, n, full = true) {
+    n = n || _up;
+    if (full) {
+      for (let i = 0; i < 7; i++) this.add.emit(p.x, p.y, p.z, n.x * 3 + rs(3), n.y * 3 + Math.random() * 2, n.z * 3 + rs(3), 1, 0.75, 0.4, 0.05, 0.22, 12, 1, 0, 1);
+      for (let i = 0; i < 4; i++) this.norm.emit(p.x, p.y, p.z, n.x * 1.1 + rs(0.7), n.y * 1.1 + 0.4, n.z * 1.1 + rs(0.7), 0.42, 0.39, 0.35, 0.22, 0.7, 0.4, 2.2, 0.9, 0.35);
+    }
+    if (!this.holes) {
+      const c = document.createElement('canvas'); c.width = c.height = 64;
+      const g = c.getContext('2d');
+      const gr = g.createRadialGradient(32, 32, 2, 32, 32, 30);
+      gr.addColorStop(0, 'rgba(0,0,0,1)'); gr.addColorStop(0.28, 'rgba(6,5,4,.95)'); gr.addColorStop(0.42, 'rgba(120,112,100,.5)'); gr.addColorStop(1, 'rgba(60,55,50,0)');
+      g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+      this.holes = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshStandardMaterial({ map: t, transparent: true, depthWrite: false, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 }), 160);
+      this.holes.frustumCulled = false; this.holes.count = 0; this._holeI = 0;
+      this.scene.add(this.holes);
+    }
+    _hq.setFromUnitVectors(_fz, n);
+    _hm.compose(_hp.copy(p).addScaledVector(n, 0.006), _hq, _hs.setScalar(0.07 + Math.random() * 0.05));
+    this.holes.setMatrixAt(this._holeI % 160, _hm);
+    this._holeI++;
+    this.holes.count = Math.min(160, this._holeI);
+    this.holes.instanceMatrix.needsUpdate = true;
+  }
+
   dust(p, n = 6) {
     for (let i = 0; i < n; i++) this.norm.emit(p.x + rs(0.5), 0.2, p.z + rs(0.5), rs(1.5), 0.5 + Math.random(), rs(1.5), 0.45, 0.42, 0.36, 0.55, 1.0, -0.3, 2, 1.4, 0.42, P_SMOKE);
   }
@@ -445,7 +492,7 @@ export class Effects {
 
   // 枪口硝烟：顺着枪口方向吐出一小团，迅速减速、膨胀、散开
   gunSmoke(p, dir, k = 1, alpha = 0.22) {
-    this.norm.emit(p.x + dir.x * 0.08, p.y + dir.y * 0.08, p.z + dir.z * 0.08, dir.x * 1.3 * k + rs(0.15), dir.y * 1.3 * k + 0.3, dir.z * 1.3 * k + rs(0.15), 0.6, 0.58, 0.56, 0.08 * k, 0.8 + Math.random() * 0.5, -0.3, 3.5, 0.45 * k, alpha, P_SMOKE);
+    this.norm.emit(p.x + dir.x * 0.08, p.y + dir.y * 0.08, p.z + dir.z * 0.08, dir.x * 1.3 * k + rs(0.15), dir.y * 1.3 * k + 0.3, dir.z * 1.3 * k + rs(0.15), 0.20, 0.195, 0.19, 0.07 * k, 0.6 + Math.random() * 0.5, -0.3, 3.5, 0.45 * k, alpha, P_SMOKE);
   }
 
   dirtBurst(p, s = 1) {
@@ -458,7 +505,7 @@ export class Effects {
     for (let i = 0; i < n; i++) sys.emit(p.x, p.y, p.z, rs(1.5), rs(1.5), rs(1.5), color.r, color.g, color.b, 0.35, 0.5, 0, 3, 1.2, 0.8);
   }
 
-  trail(p, color) { this.add.emit(p.x + rs(0.08), p.y + rs(0.08), p.z + rs(0.08), 0, 0.3, 0, color.r, color.g, color.b, 0.35, 0.35, 0, 0, -0.6, 0.7); }
+  trail(p, color) { this.add.emit(p.x + rs(0.08), p.y + rs(0.08), p.z + rs(0.08), 0, 0.3, 0, color.r, color.g, color.b, 0.17, 0.32, 0, 0, -0.6, 0.7); }
 
   ember(p) { this.add.emit(p.x, p.y, p.z, rs(0.3), 1 + Math.random(), rs(0.3), 1, 0.45 + Math.random() * 0.3, 0.1, 0.14, 0.6, -0.5, 0.5, -0.1); }
 
@@ -576,38 +623,45 @@ export class Effects {
 
   // 闪电：按长度抖动的折线（两片交叉的发光带，截面白热 → 柔光）+ 分叉 + 落点电火花
   bolt(from, to, color = 0xbfe0ff, width = 0.09, dur = 0.22) {
-    const pts = [];
-    const n = 12;
-    const amp = Math.min(1.4, from.distanceTo(to) / n * 0.75);
-    for (let i = 0; i <= n; i++) {
-      const t = i / n;
-      const p = from.clone().lerp(to, t);
-      if (i > 0 && i < n) { p.x += rs(amp); p.z += rs(amp); p.y += rs(amp * 0.4); }
-      pts.push(p);
-    }
-    const g = new THREE.Group();
-    const mat = new THREE.MeshBasicMaterial({ map: this._beamTex, color, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
-    const seg = (a, b, w) => {
-      const len = a.distanceTo(b);
-      for (const rot of [0, Math.PI / 2]) {
-        const q = new THREE.Mesh(new THREE.PlaneGeometry(w * 4, len), mat);
-        q.position.copy(a).lerp(b, 0.5);
-        q.lookAt(b); q.rotateX(Math.PI / 2); q.rotateY(rot);
-        g.add(q);
+// 中点位移分形折线 + 面向镜头的细带：白热的细芯裹一层辉光，分叉逐级变细
+    const pos = [], dirs = [], info = [], idx = [];
+    const strand = (A, B, amp, iter, w) => {
+      let pts = [A, B];
+      for (let it = 0; it < iter; it++) {
+        const out = [pts[0]];
+        for (let i = 0; i < pts.length - 1; i++) {
+          const m = pts[i].clone().lerp(pts[i + 1], 0.42 + Math.random() * 0.16);
+          m.x += rs(amp); m.y += rs(amp * 0.5); m.z += rs(amp);
+          out.push(m, pts[i + 1]);
+        }
+        pts = out; amp *= 0.54;
       }
+      const base = pos.length / 3, L = pts.length - 1;
+      pts.forEach((q, i) => {
+        const d = pts[Math.min(L, i + 1)].clone().sub(pts[Math.max(0, i - 1)]).normalize();
+        for (const s of [-1, 1]) { pos.push(q.x, q.y, q.z); dirs.push(d.x, d.y, d.z); info.push(s, w * (1 - 0.45 * i / L)); }
+        if (i < L) { const k = base + i * 2; idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); }
+      });
+      return pts;
     };
-    for (let i = 0; i < n; i++) seg(pts[i], pts[i + 1], width);
-    for (let k = 0; k < 3; k++) {
-      const i = 2 + Math.floor(Math.random() * (n - 4));
-      let a = pts[i];
-      for (let j = 0; j < 3; j++) {
-        const b = a.clone().add(new THREE.Vector3(rs(amp * 1.6), -amp * (0.8 + Math.random()), rs(amp * 1.6)));
-        seg(a, b, width * (0.55 - j * 0.12));
-        a = b;
-      }
+    const dist = from.distanceTo(to), long = dist > 8;
+    const main = strand(from.clone(), to.clone(), dist * 0.075, long ? 6 : 5, width);
+    for (let k = 0; k < (long ? 6 : 3); k++) {
+      const i = Math.floor((0.12 + Math.random() * 0.7) * main.length), A = main[i];
+      const l = dist * (0.10 + Math.random() * 0.16);
+      const B = A.clone().add(to.clone().sub(from).normalize().multiplyScalar(l * 0.8)).add(new THREE.Vector3(rs(l * 1.3), rs(l * 0.3), rs(l * 1.3)));
+      strand(A.clone(), B, l * 0.1, 4, width * 0.42);
     }
-    this._addMesh(g, dur, (k) => { mat.opacity = (1 - k) * (Math.random() > 0.3 ? 1 : 0.4); });
-    this.flashLight(to.clone().setY(2), color, 80, 0.2, 18);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('dir', new THREE.Float32BufferAttribute(dirs, 3));
+    g.setAttribute('info', new THREE.Float32BufferAttribute(info, 2));
+    g.setIndex(idx);
+    const mat = new THREE.ShaderMaterial({ uniforms: { color: { value: new THREE.Color(color) }, op: { value: 1 } }, vertexShader: BOLT_VERT, fragmentShader: BOLT_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+    const mesh = new THREE.Mesh(g, mat);
+    mesh.frustumCulled = false; mesh.renderOrder = 7;
+    this._addMesh(mesh, dur, (k) => { mat.uniforms.op.value = Math.pow(1 - k, 1.4) * (Math.random() > 0.25 ? 1 : 0.35); });
+    this.flashLight(long ? to.clone().setY(2) : to.clone(), color, long ? 42 : 12, 0.2, long ? 16 : 8);
     for (let i = 0; i < 16; i++) this.add.emit(to.x, to.y + 0.2, to.z, rs(4), Math.random() * 4, rs(4), 0.7, 0.85, 1, 0.1, 0.35, 10, 1);
   }
 
@@ -628,8 +682,15 @@ export class Effects {
     });
   }
 
-  casing(pos, vel) {
-    const m = new THREE.Mesh(this._casingGeo, this._casingMat);
+  casing(pos, vel, type = 'brass') {
+    if (!this._shellGeo) {
+      const L = (r, l) => { const g = new THREE.CylinderGeometry(r, r, l, 10); g.rotateX(Math.PI / 2); return g; };
+      this._brassGeo = L(0.0026, 0.013); this._shellGeo = L(0.0052, 0.031);
+      this._shellMat = new THREE.MeshStandardMaterial({ color: 0x8a1410, roughness: 0.55 });
+      this._brassMat = new THREE.MeshStandardMaterial({ color: 0xc89a48, metalness: 1, roughness: 0.28 });
+    }
+    const m = new THREE.Mesh(type === 'shell' ? this._shellGeo : this._brassGeo, type === 'shell' ? this._shellMat : this._brassMat);
+    m.userData.shared = true;
     m.position.copy(pos);
     const spin = new THREE.Vector3(rs(20), rs(20), rs(20));
     const v = vel.clone();

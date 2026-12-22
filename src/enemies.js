@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { ENEMIES, AFFIXES } from './data.js';
 import { getTemplate } from './gfx/characters.js';
 import { instantiate } from './gfx/rig.js';
+import { Nav } from './nav.js';
 import { poseJiangshi, poseHou, poseImp, posePaper, poseGhost, poseWuchang, poseSoldier, poseSorcerer, poseBeast, poseStagger, deathTransform, zeroPose, ease } from './gfx/anim.js';
 import { softDotTexture } from './gfx/textures.js';
 import { Audio } from './audio.js';
@@ -33,6 +34,9 @@ const BOSS_RIM = {
 //  敌人管理：生成（对象池）、AI、程序动画、命中体、状态效果、弹幕、
 //  精英词缀、首领破绽与阶段、场地危险区、定时事件、死亡溶解
 // =====================================================================
+const st_ = (e) => e.status;
+const _nd = { x: 0, z: 0 };
+
 export class EnemyManager {
   constructor(scene, world, effects) {
     this.scene = scene;
@@ -124,7 +128,7 @@ export class EnemyManager {
     e.altInst = cur; e.inst = alt;
     e.root = alt.root; e.bones = alt.bones; e.mats = alt.materials; e.head = alt.bones.head;
     e.form = e.form === 'beast' ? 'base' : 'beast';
-    alt.uber.uRimExtra.value.copy(e.form === 'beast' ? BOSS_RIM.beast : (BOSS_RIM[e.cfg.kind] || BOSS_RIM.jiangshi));
+    alt.uber.uRimExtra.value.copy(e.form === 'beast' ? BOSS_RIM.beast : (BOSS_RIM[e.cfg.kind] || BOSS_RIM.jiangshi)).multiplyScalar(0.32);
     alt.uber.uDissolveColor.value.copy(cur.uber.uDissolveColor.value);
     e.height = alt.template.height * e.scale;
     e.radius = (e.form === 'beast' ? 0.85 : e.cfg.radius) * e.scale;
@@ -160,13 +164,13 @@ export class EnemyManager {
       atkCd: 0.5 + Math.random(), atkT: -1, atkHit: false,
       shotCd: 1.5 + Math.random() * 2, summonCd: 6, specialCd: 3 + Math.random() * 2, chargeDir: new THREE.Vector3(),
       mode: 'walk', modeT: 0, strafe: Math.random() < 0.5 ? 1 : -1, blinkDmg: 0, enraged: false,
-      status: { stun: 0, root: 0, slow: 0, slowT: 0, burn: 0, burnT: 0, burnTick: 0 },
+      status: { seal: 0, sealEvo: false, ink: 0, stun: 0, root: 0, slow: 0, slowT: 0, burn: 0, burnT: 0, burnTick: 0 },
       flash: 0, hitCd: {}, floatY: cfg.float ?? 0,
       posture: 0, postureMax: cfg.posture ? cfg.posture * (D.bossHp ?? 1) : 0, postureIdle: 0, staggerT: 0, staggers: 0,
       phase: 0, invulnT: 0, lost: 0, lostT: 0, sniffYaw: 0,
       slot: (e.id * 2.39996) % (Math.PI * 2), growlT: 2 + Math.random() * 8, tellT: 0,
       ward: affixes.includes('warded') ? 0 : 0, wardMax: 0, summonT: 5 + Math.random() * 3, partnerDead: false, ai: {},
-      headPopped: false, dissolving: false,
+      headPopped: false, dissolving: false, gy: 0,
     });
     e.hp = e.maxHp;
     if (affixes.includes('warded')) { e.wardMax = e.maxHp * 0.5; e.ward = e.wardMax; this._makeWard(e); }
@@ -174,18 +178,20 @@ export class EnemyManager {
     e.root.position.set(pos.x, e.spawnT > 0 ? -e.height * 0.9 : e.floatY, pos.z);
     e.root.rotation.set(0, Math.random() * 6, 0);
     e.root.scale.setScalar(scale);
+    if (e.inst.uber.uTint) { const h = 0.82 + Math.random() * 0.3; e.inst.uber.uTint.value.setRGB(h * (0.96 + Math.random() * 0.08), h, h * (0.96 + Math.random() * 0.08)); }
+    e.lodFar = undefined;
     e.headPos = new THREE.Vector3();
     zeroPose(e.bones);
     e.head.scale.setScalar(1);
     const U = e.inst.uber;
     U.uDissolve.value = 0; U.uAir.value = 0; U.uWind.value = 0;
     U.uDissolveColor.value.copy(DISSOLVE[cfg.kind] || DISSOLVE.jiangshi);
-    if (elite) U.uRimExtra.value.set(AFFIXES[affixes[0]].color).multiplyScalar(0.55);
-    else if (cfg.boss) U.uRimExtra.value.copy(BOSS_RIM[cfg.kind] || BOSS_RIM.jiangshi);
+    if (elite) U.uRimExtra.value.set(AFFIXES[affixes[0]].color).multiplyScalar(0.34);
+    else if (cfg.boss) U.uRimExtra.value.copy(BOSS_RIM[cfg.kind] || BOSS_RIM.jiangshi).multiplyScalar(0.32);
     else U.uRimExtra.value.set(0x000000);
     for (const m of e.inst.meshes) m.castShadow = true;
     e.castsShadow = true;
-    for (const m of e.mats) { m.emissive.setHex(elite ? 0x2a0600 : 0x000000); m.emissiveIntensity = 1; }
+    for (const m of e.mats) { m.emissive.setHex(elite ? 0x0c0200 : 0x000000); m.emissiveIntensity = 1; }
     e.baseEmissive = elite ? 0x2a0600 : 0x000000;
     if (cfg.aura && !e.auraMesh) {
       e.auraMesh = new THREE.Mesh(this.discGeo, new THREE.MeshBasicMaterial({ map: this.effects._baguaTex, color: 0xff5010, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false }));
@@ -233,6 +239,7 @@ export class EnemyManager {
 
   _release(e) {
     e.root.visible = false;
+    if (e.sealFu) e.sealFu.visible = false;
     if (e.auraMesh) e.auraMesh.visible = false;
     this._dropWard(e);
     e.alive = false;
@@ -343,6 +350,8 @@ export class EnemyManager {
     }
     if (physical && e.affixes.includes('armored')) dmg *= 0.5;
     if (e.staggerT > 0) dmg *= 1.6;
+    // 连携：定身者受枪剑增伤
+    if (physical && st_(e).seal > 0) { dmg *= 1.4; info.sealed = true; }
     if (e.spawnT > 0) dmg *= 0.6;
     dmg = Math.max(1, Math.round(dmg));
     if (e.flash <= 0.02) e.flash = 0.1;
@@ -405,6 +414,7 @@ export class EnemyManager {
     if (!e.alive || e.dying) return;
     if (e.auraMesh) e.auraMesh.visible = false;
     this._dropWard(e);
+    if (e.sealFu) e.sealFu.visible = false;
     e.hp = 0;
     e.dying = true;
     e.deathT = 0;
@@ -691,6 +701,8 @@ export class EnemyManager {
     for (const d of this.decoys) d.t -= dt;
     this.decoys = this.decoys.filter((d) => d.t > 0);
 
+    this.nav ||= new Nav(this.world);
+    this.nav.update(dt, ppos.x, ppos.z);
     const list = this.list;
     for (let i = list.length - 1; i >= 0; i--) {
       const e = list[i];
@@ -724,6 +736,8 @@ export class EnemyManager {
       put(e.root.position.x, e.root.position.z, e.radius * (e.boss ? 1.2 : 1), e.root.position.y);
       // 远处的敌人不投射实时阴影（脚底接触阴影代替），省下一半三角形
       const near = e.boss || (e.root.position.x - px) ** 2 + (e.root.position.z - pz) ** 2 < 22 * 22;
+      const far = !e.boss && (e.root.position.x - px) ** 2 + (e.root.position.z - pz) ** 2 > 15 * 15;
+      if (e.lodFar !== far) { e.lodFar = far; e.inst.setLod?.(far); }
       if (e.castsShadow !== near) { e.castsShadow = near; for (const m of e.inst.meshes) m.castShadow = near; }
     }
     if (player.alive && this.showPlayerBlob) put(player.position.x, player.position.z, 0.42, player.position.y - 1.65);
@@ -753,6 +767,18 @@ export class EnemyManager {
     if (st.slowT > 0) { st.slowT -= dt; if (st.slowT <= 0) st.slow = 0; }
     st.stun = Math.max(0, st.stun - dt);
     st.root = Math.max(0, st.root - dt);
+    st.ink = Math.max(0, st.ink - dt);
+    if (st.seal > 0) {
+      st.seal -= dt;
+      if (!e.boss) st.stun = Math.max(st.stun, st.seal);
+      if (e.sealFu) {
+        const yaw = e.root.rotation.y;
+        e.sealFu.position.set(e.headPos.x + Math.sin(yaw) * 0.135 * e.scale, e.headPos.y + 0.01, e.headPos.z + Math.cos(yaw) * 0.135 * e.scale);
+        e.sealFu.rotation.set(0, yaw, Math.sin(a.t * 30) * 0.03 * (st.seal < 0.8 ? 3 : 1));
+        e.sealFu.scale.setScalar(e.scale * (e.cfg.id === 'imp' ? 0.8 : 1));
+        if (st.seal <= 0) { e.sealFu.visible = false; this.effects.paperBurn?.(e.sealFu.position); }
+      }
+    }
     a.hit = Math.max(0, a.hit - dt * 4);
     if (e.tellT > 0) e.tellT -= dt;
     // 词缀持续效果
@@ -782,12 +808,13 @@ export class EnemyManager {
     // 受击闪白 / 状态辉光
     if (e.flash > 0) {
       e.flash -= dt;
-      const k = Math.max(0, e.flash / 0.1) * (e.boss ? 0.12 : 0.21);
-      for (const m of e.mats) m.emissive.setRGB(k + (st.burnT > 0 ? 0.3 : 0), 0.82 * k + (st.root > 0 ? 0.1 : 0), 0.75 * k + (st.root > 0 ? 0.25 : 0));
-    } else {
-      const glow = st.burnT > 0 ? [0.35, 0.08, 0] : st.root > 0 || st.stun > 0 ? [0.05, 0.12, 0.3] : e.tellT > 0 ? [0.35, 0.02, 0.0] : null;
-      for (const m of e.mats) { if (glow) m.emissive.setRGB(...glow); else m.emissive.setHex(e.baseEmissive); }
     }
+    const S = e.inst.uber.uStatus.value;
+    if (st.burnT > 0) S.setRGB(0.42, 0.11, 0.012);
+    else if (st.root > 0 || st.stun > 0) S.setRGB(0.05, 0.16, 0.42);
+    else if (e.tellT > 0) S.setRGB(0.46, 0.035, 0.01);
+    else S.setRGB(0, 0, 0);
+    if (e.flash > 0) { const k = e.flash / 0.1 * (e.boss ? 0.2 : 0.42); S.r += k; S.g += k * 0.8; S.b += k * 0.7; }
     // 出土
     if (e.spawnT > 0) {
       e.spawnT -= dt;
@@ -803,6 +830,7 @@ export class EnemyManager {
     const dist = Math.hypot(toX, toZ) || 0.001;
     let dirX = toX / dist, dirZ = toZ / dist;
     // 闭气：僵尸嗅不到人气，原地徘徊
+    e.gy = THREE.MathUtils.damp(e.gy ?? 0, this.world.groundAt(pos.x, pos.z, (e.gy ?? 0) + 0.05), 14, dt);
     const isJiangshi = cfg.tags.includes('jiangshi') && !cfg.boss;
     if (isJiangshi && player.stealth && dist > 2.4 && tgt === ppos) {
       if (!e.lost) { e.lost = 1; e.sniffYaw = Math.random() * Math.PI * 2; this.lostCount = (this.lostCount || 0) + 1; }
@@ -811,8 +839,14 @@ export class EnemyManager {
       e.lostT -= dt;
       if (e.lostT <= 0) e.lost = 0;
     }
-    // 包抄：靠近时按各自槽位从不同方向合围
-    if (!cfg.boss && dist < 10 && dist > (cfg.atkRange || 1.5) * 1.3 && tgt === ppos && !e.lost) {
+    // 隔着墙、建筑时改走流场；视线检测按人错开，避免同帧扎堆
+    e.losT = (e.losT ?? Math.random() * 0.3) - dt;
+    if (e.losT <= 0) { e.losT = 0.25 + Math.random() * 0.15; e.los = tgt !== ppos || dist < 2 || !this.world.blocked(_v.set(pos.x, 0.75, pos.z).clone(), _v2.set(tgt.x, 0.75, tgt.z).clone()); }
+    if (!e.los && !e.lost && this.nav.dir(pos.x, pos.z, _nd)) {
+      e.nx = THREE.MathUtils.damp(e.nx ?? _nd.x, _nd.x, 9, dt); e.nz = THREE.MathUtils.damp(e.nz ?? _nd.z, _nd.z, 9, dt);
+      const nl = Math.hypot(e.nx, e.nz) || 1;
+      dirX = e.nx / nl; dirZ = e.nz / nl;
+    } else if (!cfg.boss && dist < 10 && dist > (cfg.atkRange || 1.5) * 1.3 && tgt === ppos && !e.lost) {
       const offR = Math.min(2.6, (dist - 2) * 0.38);
       const ax = ppos.x + Math.cos(e.slot) * offR - pos.x, az = ppos.z + Math.sin(e.slot) * offR - pos.z;
       const al = Math.hypot(ax, az) || 1;
@@ -852,6 +886,7 @@ export class EnemyManager {
       this.onPhase?.(e, e.phase);
     }
 
+    const fX = e.los === false ? dirX : realDX, fZ = e.los === false ? dirZ : realDZ;
     if (!disabled) {
       switch (cfg.ai) {
         case 'hop': {
@@ -866,7 +901,7 @@ export class EnemyManager {
           }
           if (!e.hopping) {
             e.hopT -= dt * (slowK > 0 ? 1 : 0) * e.atkSpeed;
-            face(realDX, realDZ, 10);
+            face(fX, fZ, 10);
             if (e.hopT <= 0 && slowK > 0) {
               e.hopping = true; e.hopT = 0; e.hopDir.set(dirX, 0, dirZ);
               if (cfg.hop.h > 1) Audio.whoosh();
@@ -890,7 +925,7 @@ export class EnemyManager {
           const mx = dirX + -dirZ * zig, mz = dirZ + dirX * zig;
           const l = Math.hypot(mx, mz);
           if (dist > cfg.atkRange * 0.7) { moveX = mx / l * e.speed * slowK; moveZ = mz / l * e.speed * slowK; speedK = slowK; }
-          face(realDX, realDZ, 10);
+          face(fX, fZ, 10);
           if (cfg.ai === 'run' && dist < 20 && Math.random() < dt * 0.15) Audio.impChatter(pos);
           if (cfg.ai === 'walk' && dist < 16 && Math.random() < dt * 0.2) Audio.paperRustle(pos);
           break;
@@ -898,14 +933,14 @@ export class EnemyManager {
         case 'soldier': {
           if (e.atkT >= 0) { face(realDX, realDZ, 4); break; }
           if (dist > cfg.atkRange * 0.85) { moveX = dirX * e.speed * slowK; moveZ = dirZ * e.speed * slowK; speedK = slowK; }
-          face(realDX, realDZ, 5);
+          face(fX, fZ, 5);
           break;
         }
-        case 'caster': this._aiCaster(e, dt, player, dist, realDX, realDZ, slowK, face); moveX = e.vel.x; moveZ = e.vel.z; speedK = 0.5; break;
+        case 'caster': this._aiCaster(e, dt, player, dist, fX, fZ, slowK, face); moveX = e.vel.x; moveZ = e.vel.z; speedK = 0.5; break;
         default: {
           const fn = BOSS_AI[cfg.ai];
           if (fn) {
-            fn(this, e, dt, player, dist, realDX, realDZ, slowK, face);
+            fn(this, e, dt, player, dist, fX, fZ, slowK, face);
             moveX = e.vel.x; moveZ = e.vel.z;
             speedK = Math.min(1, e.vel.length() / Math.max(0.1, e.speed));
           }
@@ -915,7 +950,7 @@ export class EnemyManager {
       const melee = cfg.ai === 'hop' || cfg.ai === 'run' || cfg.ai === 'walk' || cfg.ai === 'soldier' || cfg.ai === 'wuBlack' || cfg.ai === 'hou' || (cfg.ai === 'sorcerer' && e.form === 'beast');
       if (melee && e.mode === 'walk' && !e.lost) {
         const reach = cfg.atkRange * e.scale / cfg.scale + 0.3;
-        if (e.atkT < 0 && dist < reach && e.atkCd <= 0 && !e.hopping) {
+        if (e.atkT < 0 && dist < reach && e.atkCd <= 0 && !e.hopping && e.los !== false) {
           e.atkT = 0; e.atkHit = false; a.atk = 0; e.tellT = 0.25;
           face(realDX, realDZ, 30);
         }
@@ -952,15 +987,15 @@ export class EnemyManager {
     // 高度
     const U = e.inst.uber;
     if (cfg.ai === 'hop') {
-      if (e.hopping) { const k = e.hopT; pos.y = 4 * cfg.hop.h * k * (1 - k) * (e.scale / cfg.scale) * (e.lost ? 0.35 : 1); a.air = k; U.uAir.value = Math.sin(k * Math.PI) * (e.lost ? 0.4 : 1); }
-      else { pos.y = 0; a.air = -1; a.landT += dt; U.uAir.value = Math.max(0, U.uAir.value - dt * 4); }
+      if (e.hopping) { const k = e.hopT; pos.y = 4 * cfg.hop.h * k * (1 - k) * (e.scale / cfg.scale) * (e.lost ? 0.35 : 1); pos.y += e.gy; a.air = k; U.uAir.value = Math.sin(k * Math.PI) * (e.lost ? 0.4 : 1); }
+      else { pos.y = e.gy; a.air = -1; a.landT += dt; U.uAir.value = Math.max(0, U.uAir.value - dt * 4); }
     } else if (e.ai.flyY !== undefined) {
       pos.y = e.ai.flyY;
     } else if (e.floatY) {
-      pos.y = e.floatY + Math.sin(a.t * 1.6 + a.seed) * 0.12;
-    } else pos.y = 0;
+      pos.y = e.gy + e.floatY + Math.sin(a.t * 1.6 + a.seed) * 0.12;
+    } else pos.y = e.gy;
     U.uWind.value = Math.min(2.5, Math.hypot(moveX, moveZ) * 0.25 + (cfg.kind === 'ghost' ? 1 : 0));
-    this.world.collide(pos, e.radius, 0, e.height);
+    this.world.collide(pos, e.radius, e.gy, e.height);
     a.speedK = speedK;
     a.phase += dt * (cfg.ai === 'run' ? 13 : cfg.ai === 'walk' ? 9 : 6) * Math.max(0.2, speedK);
     this._pose(e, dt, speedK);
@@ -994,6 +1029,7 @@ export class EnemyManager {
 
   _pose(e, dt, speedK) {
     const a = e.anim, b = e.bones, kind = e.cfg.kind;
+    if (e.status.seal > 0 && !e.boss && e.alive && !e.dying) return;
     if (e.staggerT > 0) {
       zeroPose(b);
       poseStagger(b, Math.min(1, e.modeT), a.t);
@@ -1035,10 +1071,11 @@ export class EnemyManager {
       e.root.position.y = (e.floatY || 0) + tr.dy;
       e.root.scale.set(e.scale, e.scale * Math.max(0.02, tr.scaleY), e.scale);
     } else {
-      e.root.position.y = Math.max(e.root.position.y - dt * 4, 0);
+      e.root.position.y = Math.max(e.root.position.y - dt * 4, e.gy || 0);
     }
     const f = Math.max(0, 1 - e.deathT * 2);
-    for (const m of e.mats) m.emissive.setRGB(0.4 * f, 0.1 * f, 0.05 * f);
+    for (const m of e.mats) m.emissive.setHex(0);
+    e.inst.uber.uStatus.value.setRGB(0.9 * f, 0.25 * f, 0.1 * f);
     // 焚化溶解
     const start = floaty ? 0.1 : fallDur * 0.75;
     const ddur = e.boss ? 2.8 : floaty ? 0.9 : 1.3;
@@ -1142,7 +1179,7 @@ export class EnemyManager {
   // ---------------------------------------------------------------- 厉鬼施法
   _aiCaster(e, dt, player, dist, dx, dz, slowK, face) {
     const cfg = e.cfg;
-    const want = dist > 13 ? 1 : dist < 7 ? -1 : 0;
+    const want = e.los === false || dist > 13 ? 1 : dist < 7 ? -1 : 0;
     const sx = -dz * e.strafe, sz = dx * e.strafe;
     const sp = e.speed * slowK;
     e.vel.set((dx * want + sx * 0.7) * sp, 0, (dz * want + sz * 0.7) * sp);
@@ -1150,7 +1187,7 @@ export class EnemyManager {
     face(dx, dz, 6);
     e.shotCd -= dt * e.atkSpeed;
     if (e.anim.cast >= 0) { e.anim.cast += dt / 0.7; if (e.anim.cast >= 1) e.anim.cast = -1; }
-    if (e.shotCd <= 0 && dist < 22) {
+    if (e.shotCd <= 0 && dist < 22 && e.los !== false) {
       e.shotCd = cfg.shot.cd * (0.8 + Math.random() * 0.4);
       e.anim.cast = 0;
       const from = this.center(e, new THREE.Vector3()).add(_v.set(dx * 0.5, 0.35, dz * 0.5));

@@ -2,8 +2,8 @@ import * as THREE from 'three';
 
 // =====================================================================
 //  手柄支持（标准映射 / Xbox 布局）
-//  左摇杆移动（推满疾跑）· 右摇杆视角 · RT 射击 · LT 火符 · A 跳 · B 罡步
-//  X 换弹 · Y 天师降魔 · LB/RB 切换武器 · R3 / 十字下 闭气 · L3 疾跑 · Start 暂停 · Back 切换视角
+//  左摇杆移动 · L3 疾跑 · 右摇杆视角 · RT 射击 · LT 机瞄 · A 跳 · B 罡步
+//  LB / RB 两式道术 · X 换弹 · Y 换武器 · R3 近战 · 十字上 天师降魔 · 十字下 闭气 · Start 暂停 · Back 切换视角
 //  瞄准辅助：准星靠近敌人时转速降低（摩擦），移动或开火时缓慢吸附（磁性）
 // =====================================================================
 
@@ -55,13 +55,13 @@ export class GamepadInput {
     if (st === 'playing') {
       const mx = dead(ax[0]), my = dead(ax[1]);
       P.analog.set(mx, my);
-      P.pad.sprint = !!b[10] || Math.hypot(mx, my) > 0.96;
+      P.pad.sprint = !!b[10];
       const lx = dead(ax[2], 0.12), ly = dead(ax[3], 0.12);
       const sens = g.progress.settings.sens;
       const assist = this._assist(g.camera);
       let rate = 3.1 * sens * (assist ? 0.55 : 1);
-      P.yaw -= curve(lx) * rate * dt;
-      P.pitch -= curve(ly) * rate * 0.65 * dt;
+      rate *= P.aimSens;
+      P.turn(-curve(lx) * rate * dt, -curve(ly) * rate * 0.65 * dt);
       // 磁性吸附
       if (assist && (Math.hypot(lx, ly) > 0.05 || Math.hypot(mx, my) > 0.1 || g.weapons.triggerDown)) {
         const d = assist.tgt.clone().sub(g.camera.position);
@@ -76,15 +76,18 @@ export class GamepadInput {
       }
       P.pitch = Math.max(-1.5, Math.min(1.5, P.pitch));
       const rt = (v[7] ?? 0) > 0.3;
-      if (rt !== this.rt) { this.rt = rt; g.weapons.triggerDown = rt; }
-      if (pressed(6)) g.throwFu();
+      if (rt !== this.rt) { this.rt = rt; if (rt) g.weapons.pressTrigger(); else g.weapons.releaseTrigger(); }
+      const lt = (v[6] ?? 0) > 0.3;
+      if (lt !== this.lt) { this.lt = lt; if (g.weapons.def().melee) { if (lt) g.swordLunge(); } else g.weapons.aimHeld = lt; }
       P.pad.jump = !!b[0];
-      if (pressed(1) && P.dash()) { g.effects.dust(P.position.clone().setY(0), 8); g.postfx.zoomBlur(0.35); }
+      if (pressed(1)) g.tryDash();
       if (pressed(2)) g.weapons.startReload();
-      if (pressed(3) && g.skills.castUlt(P)) { g.priest.cast(); g.hud.banner('天师降魔', '五雷轰顶 · 万邪伏诛', 1800); }
-      if (pressed(4)) { g.weapons.cycle(-1); g.priest.setWeapon(g.weapons.current); }
-      if (pressed(5)) { g.weapons.cycle(1); g.priest.setWeapon(g.weapons.current); }
-      P.pad.breath = !!(b[11] || b[13]);
+      if (pressed(3)) { g.weapons.cycle(1); g.priest.setWeapon(g.weapons.current); }
+      if (pressed(4)) g.castArt(0);
+      if (pressed(5)) g.castArt(1);
+      if (pressed(12)) g.castUlt();
+      if (pressed(11)) g.quickMelee();
+      P.pad.breath = !!b[13];
       if (pressed(8)) { g.view = g.view === 'fps' ? 'tps' : 'fps'; g.applyView(); }
       if (pressed(9)) g.pause();
     } else {
@@ -96,7 +99,7 @@ export class GamepadInput {
         if (pressed(15) || (dead(ax[0], 0.5) > 0 && !this.stickHeld)) this.focus = (this.focus + 1) % n;
         this.stickHeld = Math.abs(ax[0]) > 0.5;
         document.querySelectorAll('#card-row .card').forEach((c, i) => c.classList.toggle('focus', i === this.focus && this.active));
-        if (pressed(0) && g.currentCards[this.focus]) { g.pickCard(g.currentCards[this.focus]); this.focus = 0; }
+        if (pressed(0) && g.currentCards[this.focus]) { g._onPick(g.currentCards[this.focus], this.focus); this.focus = 0; }
         if (pressed(2)) document.getElementById('cd-reroll').click();
         if (pressed(1)) document.getElementById('cd-skip').click();
       } else if (inScene && g.dialogue.active) {

@@ -94,7 +94,7 @@ export function poseHou(b, st) {
   if (st.mode === 'windup') {
     const k = ease(st.modeT * 2);
     const shake = Math.sin(t * 40) * 0.03 * k;
-    R(b.spine, -0.25 * k, 0, shake); R(b.chest, -0.15 * k, 0, 0); R(b.neck, 0.1 * k, 0, 0); R(b.head, -0.25 * k, shake, 0);
+    R(b.spine, -0.25 * k, 0, shake); R(b.chest, -0.15 * k, 0, 0); R(b.neck, 0.18 * k, 0, 0); R(b.head, -0.05 * k, shake, 0);
     R(b.arm_L, -0.4 * k, 0, 1.2 * k); R(b.arm_R, -0.4 * k, 0, -1.2 * k);
     R(b.fore_L, -1.0 * k, 0, 0); R(b.fore_R, -1.0 * k, 0, 0);
     R(b.hand_L, 0, 0, 0); R(b.hand_R, 0, 0, 0);
@@ -118,8 +118,8 @@ export function poseHou(b, st) {
   }
   if (st.mode === 'roar') {
     const k = Math.sin(clamp01(st.modeT) * PI);
-    R(b.spine, -0.35 * k, 0, 0); R(b.chest, -0.2 * k, 0, 0); R(b.neck, -0.2 * k, 0, 0); R(b.head, -0.5 * k, Math.sin(t * 30) * 0.05 * k, 0);
-    R(b.arm_L, -0.3, 0, 1.3 * k + 0.2); R(b.arm_R, -0.3, 0, -1.3 * k - 0.2);
+    R(b.spine, -0.10 * k, 0, 0); R(b.chest, -0.08 * k, 0, 0); R(b.neck, 0.10 * k, 0, 0); R(b.head, -0.10 * k, Math.sin(t * 30) * 0.06 * k, 0);
+    R(b.arm_L, -0.45, 0, 0.95 * k + 0.2); R(b.arm_R, -0.45, 0, -0.95 * k - 0.2);
     R(b.fore_L, -1.2 * k, 0, 0); R(b.fore_R, -1.2 * k, 0, 0);
     legCycle(b, 0, 0);
     return;

@@ -5,6 +5,7 @@ import * as THREE from 'three';
 // =====================================================================
 const $ = (id) => document.getElementById(id);
 const P = (x) => (typeof x === 'function' ? x() : x);
+export const CINE_FOV = 44;   // 过场用长焦，人物才立得住
 const smooth = (k) => k * k * (3 - 2 * k);
 
 export class Cinematic {
@@ -24,9 +25,11 @@ export class Cinematic {
     this.shots = shots;
     this.idx = 0;
     this.t = 0;
+    const wasOn = this.active;
     this.active = true;
     this.onDone = onDone;
-    this.baseFov = this.camera.fov;
+    if (!wasOn) this.baseFov = this.camera.fov;
+    this.camera.fov = CINE_FOV; this.camera.updateProjectionMatrix();
     this._look.copy(this.camera.position).add(new THREE.Vector3(0, 0, -10).applyQuaternion(this.camera.quaternion));
     if (letterbox) this.bars(true);
     this._start(shots[0]);
@@ -88,7 +91,7 @@ export class Cinematic {
     this._look.copy(this._l);
     this.camera.lookAt(this._l);
     if (s.fov) {
-      this.camera.fov = THREE.MathUtils.lerp(s.fovFrom ?? this.baseFov, s.fov, e);
+      this.camera.fov = THREE.MathUtils.lerp(s.fovFrom ?? CINE_FOV, s.fov, e);
       this.camera.updateProjectionMatrix();
     }
     if (k >= 1 && s.dur < 9000) {

@@ -694,6 +694,7 @@ const GUNS = {
   pistol: { crack: 3200, crackG: 0.45, crackD: 0.035, body: 1500, bodyG: 0.55, bodyD: 0.11, thump: 150, thumpG: 0.75, tailG: 0.3, tailD: 0.7, mech: 2600 },
   smg: { crack: 3600, crackG: 0.36, crackD: 0.03, body: 1800, bodyG: 0.42, bodyD: 0.075, thump: 170, thumpG: 0.55, tailG: 0.16, tailD: 0.4, mech: 3000 },
   ak: { crack: 2800, crackG: 0.55, crackD: 0.04, body: 1100, bodyG: 0.65, bodyD: 0.13, thump: 110, thumpG: 0.95, tailG: 0.32, tailD: 0.8, mech: 2200 },
+  rifle: { crack: 2400, crackG: 0.7, crackD: 0.05, body: 900, bodyG: 0.85, bodyD: 0.2, thump: 84, thumpG: 1.05, tailG: 0.5, tailD: 1.5, mech: 2000, sub: true },
   gatling: { crack: 4200, crackG: 0.3, crackD: 0.025, body: 2200, bodyG: 0.32, bodyD: 0.055, thump: 190, thumpG: 0.42, tailG: 0.09, tailD: 0.28, mech: 3600 },
   shotgun: { crack: 2200, crackG: 0.65, crackD: 0.05, body: 700, bodyG: 0.95, bodyD: 0.22, thump: 70, thumpG: 1.1, tailG: 0.42, tailD: 1.2, mech: 1800, sub: true },
 };
@@ -836,6 +837,25 @@ export const Audio = {
     if (type === 'gatling') { click(0, 800); nb(t + 0.2, 0.6, 'bandpass', 1400, 2400, 0.06, B.sfx, 2); click(1.0, 1100, 0.25); return; }
     click(0, 1800, 0.14); click(0.18, 900, 0.18); nb(t + 0.22, 0.08, 'lowpass', 1200, 400, 0.08, B.sfx);
     click(0.55, 1300, 0.2); click(0.72, 2400, 0.28);
+  },
+
+  // 换弹分步声：与动画时间点一一对应
+  gunFoley(kind) {
+    const c = ensureCtx(), t = c.currentTime;
+    const clk = (dt, f, g, q = 6, d = 0.03) => { nb(t + dt, d, 'bandpass', f, f * 0.85, g, B.sfx, q, 0.001); tn('triangle', f / 5, t + dt, d * 1.3, g * 0.35, B.sfx, { f1: f / 8, attack: 0.001 }); };
+    const slide = (dt, f0, f1, g, d) => nb(t + dt, d, 'bandpass', f0, f1, g, B.sfx, 2.2, 0.012);
+    switch (kind) {
+      case 'boltBack': slide(0, 1100, 2100, 0.13, 0.09); clk(0.07, 1500, 0.24); break;
+      case 'boltFwd': slide(0, 2200, 1300, 0.12, 0.06); clk(0.05, 1900, 0.30); clk(0.075, 980, 0.20, 4, 0.05); break;
+      case 'clipIn': for (let i = 0; i < 5; i++) clk(i * 0.035, 2300 - i * 160, 0.12, 8, 0.018); clk(0.19, 900, 0.22, 4, 0.05); break;
+      case 'clipOut': clk(0, 3100, 0.12, 10, 0.02); tn('sine', 2600, t + 0.02, 0.12, 0.03, B.sfx, { f1: 2300, attack: 0.001 }); break;
+      case 'magOut': clk(0, 1250, 0.22); slide(0.03, 1300, 500, 0.11, 0.12); break;
+      case 'magIn': slide(0, 700, 1300, 0.10, 0.08); clk(0.06, 820, 0.36, 3, 0.06); clk(0.10, 1900, 0.16); break;
+      case 'open': clk(0, 1300, 0.22); clk(0.08, 620, 0.26, 3, 0.07); break;
+      case 'close': clk(0, 760, 0.42, 3, 0.08); clk(0.02, 1900, 0.26); break;
+      case 'shellIn': clk(0, 900, 0.18, 3, 0.05); clk(0.09, 860, 0.18, 3, 0.05); break;
+      case 'shellOut': clk(0.02, 2600, 0.10, 9); tn('sine', 2100, t + 0.3, 0.18, 0.035, B.sfx, { attack: 0.001 }); tn('sine', 2450, t + 0.42, 0.14, 0.025, B.sfx, { attack: 0.001 }); break;
+    }
   },
 
   switchWeapon() {

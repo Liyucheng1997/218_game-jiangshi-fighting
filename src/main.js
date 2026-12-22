@@ -5,7 +5,8 @@ import { UBER_SHARED, instantiate } from './gfx/rig.js';
 import { QUALITY, PostFX } from './postfx.js';
 import { World } from './world.js';
 import { Player, EYE_HEIGHT } from './player.js';
-import { WeaponSystem, WEAPON_DEFS } from './weapons.js';
+import { WeaponSystem, WEAPON_DEFS, WEAPON_ORDER, VM_LAYER } from './weapons.js';
+import { loadModel, loadCharacter } from './gfx/models.js';
 import { EnemyManager } from './enemies.js';
 import { Effects } from './effects.js';
 import { HUD } from './hud.js';
@@ -13,7 +14,7 @@ import { Audio } from './audio.js';
 import { CHAPTERS, ENEMIES, CODEX_ORDER, UPGRADES, upgradeCost, DIFFICULTY, DAWN_AMBIENCE } from './data.js';
 import { Progress } from './progress.js';
 import { Priest } from './priest.js';
-import { SkillSystem, ARTS, PASSIVES, EVOLUTIONS } from './skills.js';
+import { SkillSystem } from './skills.js';
 import { Codex } from './codex.js';
 import { Director } from './director.js';
 import { Pickups } from './pickups.js';
@@ -31,23 +32,28 @@ installHeightFog();
 const $ = (id) => document.getElementById(id);
 const fmt = (t) => `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 const TEST = new URLSearchParams(location.search).has('test');
-const xpNeed = (lv) => Math.round(5 + lv * 3.5 + Math.pow(lv, 1.6) * 1.2);
+const xpNeed = (lv) => Math.round(9 + lv * 5.5 + Math.pow(lv, 1.6) * 0.9);
+// 第二章起才登场的角色：进主菜单后在后台下载，不拖慢首次加载
+const LATE_CHARS = ['green', 'hairy', 'flying', 'hou', 'wuWhite', 'wuBlack', 'sorcererBeast'];
+const LIVE = ['playing', 'cards', 'paused'];      // 第一人称枪械可见的状态
 const V3 = (a) => new THREE.Vector3(a[0], a[1], a[2]);
 const CH_NUM = ['一', '二', '三', '四'];
 
 // 剧情镜头机位
 const CAM = {
-  coffins: { pos: V3([-5.4, 1.15, -4.4]), look: V3([-8, 0.7, -8]) },
-  yard: { pos: V3([7, 11, 29]), look: V3([0, 1, -8]) },
-  rain: { pos: V3([-15, 3, 21]), look: V3([-3, 5, 0]) },
-  well: { pos: V3([15.2, 1.7, 19.0]), look: V3([18, 0.6, 22]) },
+  coffins: { pos: V3([-12.2, 1.35, -5.6]), look: V3([-14.6, 0.95, -8.6]) },
+  yard: { pos: V3([10, 9.5, 27]), look: V3([0, 2.2, -16]) },
+  rain: { pos: V3([-9, 2.6, 20]), look: V3([-3, 4.4, -6]) },
+  well: { pos: V3([18.4, 1.7, 15.8]), look: V3([21.6, 1.0, 12.4]) },
   moon: { pos: V3([5, 1.8, 14]), look: V3([-18, 22, -38]) },
   cracks: { pos: V3([12, 7, 12]), look: V3([0, 0, -4]) },
-  gate: { pos: V3([0, 3.5, 2]), look: V3([0, 14, -40]) },
-  master: { pos: V3([1.2, 5.2, -14.5]), look: V3([0, 4.6, -22.5]) },
+  gate: { pos: V3([0, 3.0, 4]), look: V3([0, 13, -40]) },
+  master: { pos: V3([1.5, 5.6, -10.2]), look: V3([0, 5.3, -18]) },
   villain: { pos: V3([2.2, 2.0, -7.2]), look: V3([0, 1.7, -12]) },
 };
 const COMBO_GRADE = [[150, '仙'], [100, '圣'], [50, '神'], [25, '绝'], [10, '妙']];
+
+const _pv = new THREE.Vector3();
 
 class Game {
   constructor() {
@@ -72,18 +78,23 @@ class Game {
     this.effects = new Effects(this.scene);
     this.enemies = new EnemyManager(this.scene, this.world, this.effects);
     this.pickups = new Pickups(this.scene);
+    this.pickups.groundAt = (x, z, y) => this.world.groundAt(x, z, y);
     this.player = new Player(this.camera, this.world, this.renderer.domElement);
     this.priest = new Priest(this.scene);
-    this.weapons = new WeaponSystem(this.camera, this.scene, this.effects, (o, d, w, f) => this.handleShot(o, d, w, f), (d) => this.handleMelee(d));
+    this.weapons = new WeaponSystem(this.camera, this.scene, this.effects, (o, d, w, f) => this.handleShot(o, d, w, f), (d, k) => this.handleMelee(d, k));
     this.skills = new SkillSystem({
       scene: this.scene, enemies: this.enemies, effects: this.effects, world: this.world, camera: this.camera,
       healPlayer: (v, flat, frac) => this.healPlayer(v, frac),
+      healRaw: (v) => this.player.heal(v * Math.max(0.3, this.diff.heal)),
+      getAim: () => this.getAim(),
+      flash: (c, a) => this.postfx.flash(c, a, 4),
+      onCombo: (name) => { this.hud.synergy(name); Audio.comboTick?.(12); },
+      onArtReady: (id) => this.hud.artReady(id),
       addGold: (v) => { this.gold += v; },
-      onWeaponGained: (id) => { this.weapons.addWeapon(id); this.priest.setWeapon(this.weapons.current); this.hud.toast(`获得 ${WEAPON_DEFS[id].name}！按 ${this.weapons.owned.indexOf(id) + 1} 切换`); },
+      onWeaponGained: (id) => { this.weapons.addWeapon(id); this.priest.setWeapon(this.weapons.current); this.hud.toast(`获得 ${WEAPON_DEFS[id].name} · ${WEAPON_DEFS[id].role}`); },
       onWeaponUpgraded: (id) => this.weapons.upgrade(id),
       onStatsChanged: () => this.applyStats(),
       shake: (v) => this.addShake(v),
-      onFuHit: (n) => { if (n >= 5) this.hud.feed(`<b style="color:#ff9a50">敕令真火</b> 燎中 ${n} 只`); },
       onUlt: () => { this.ultWindow = 3; this.ultKills = 0; this.postfx.flash(0xfff0c0, 0.55, 2); this.postfx.zoomBlur(0.8); },
     });
     this.director = new Director(this.enemies, this.world);
@@ -97,11 +108,13 @@ class Game {
     this.pickups.setViewportHeight(innerHeight);
 
     this.state = 'loading';
-    this.view = S.view || 'tps';
+    this.view = S.view || 'fps';
     // 帧计时（替代已弃用的 THREE.Clock）
     this.clock = { last: performance.now(), getDelta() { const n = performance.now(); const d = (n - this.last) / 1000; this.last = n; return d; } };
     this.shake = 0;
     this.hurt = 0;
+    this.punch = { x: 0, z: 0, vx: 0, vz: 0 };
+    this.lungeCd = 0;
     this.timeScale = 1;
     this.worldScale = 1;
     this.slowT = 0;
@@ -122,15 +135,39 @@ class Game {
 
   // ================================================================ 加载
   async load() {
-    const ids = Object.keys(CHARACTER_BUILDERS);
+    const ids = Object.keys(CHARACTER_BUILDERS).filter((id) => !LATE_CHARS.includes(id));
     const fill = $('ld-fill'), text = $('ld-text');
     const names = { priest: '道长', normal: '伏尸', purple: '紫僵', white: '白僵', green: '绿僵', hairy: '毛僵', flying: '飞僵', drought: '旱魃', hou: '犼', imp: '小鬼', paper: '纸人', ghost: '红衣厉鬼', wuWhite: '白无常', wuBlack: '黑无常', soldier: '阴兵', sorcerer: '玄阴子', sorcererBeast: '尸化玄阴', master: '玄清子' };
     const tip = TIPS[Math.floor(Math.random() * TIPS.length)];
     $('ld-tip').innerHTML = `<b>道长须知</b>${tip}`;
     getAtlas();
+    // 烘焙模型并行下载；缺失的角色自动退回程序化模型
+    const jobs = [
+      ...WEAPON_ORDER.map((w) => () => loadModel('gun_' + w)),
+      ...['chest', 'gourd', 'scroll'].map((w) => () => loadModel('prop_' + w)),
+      ...['R_grip', 'L_fore', 'L_vert', 'L_cast', 'L_pinch'].map((h) => () => loadModel('hand_' + h)),
+      ...ids.map((id) => () => loadCharacter(id)),
+      ...(this.world.modelJobs?.() || []),
+    ];
+    const total = jobs.length;
+    let done = 0;
+    const next = async () => {
+      while (jobs.length) {
+        const j = jobs.shift();
+        try { await j(); } catch (e) { console.warn('模型缺失，使用程序化替代：', e.message); }
+        done++;
+        text.textContent = `塑造法身与法器…… (${done}/${total})`;
+        fill.style.width = ((done / total) * 78).toFixed(0) + '%';
+      }
+    };
+    await Promise.all([next(), next(), next(), next(), next(), next()]);
+    this.world.buildKit?.();
+    this.weapons.build();
+    this.scene.remove(this.priest.group);
+    this.priest = new Priest(this.scene);
     for (let i = 0; i < ids.length; i++) {
       text.textContent = `塑造 ${names[ids[i]] || ids[i]} 法身…… (${i + 1}/${ids.length})`;
-      fill.style.width = ((i / ids.length) * 80).toFixed(0) + '%';
+      fill.style.width = (78 + (i / ids.length) * 10).toFixed(0) + '%';
       await new Promise((r) => setTimeout(r, 0));
       getTemplate(ids[i]);
     }
@@ -145,12 +182,37 @@ class Game {
     } catch (e) { /* 字体加载失败不影响游戏 */ }
     this.buildMenuActors();
     this.buildSetPieces();
+    // 灯光同时照亮视图模型层
+    this.scene.traverse((o) => { if (o.isLight) o.layers.enable(VM_LAYER); });
     this.priest.setWeapon('mauser');
     try { this.renderer.compile(this.scene, this.camera); } catch (e) { /* ignore */ }
     fill.style.width = '100%';
     await new Promise((r) => setTimeout(r, 150));
     $('loading').classList.add('hidden');
     this.toMenu();
+    this.late = this.loadLate();
+  }
+
+  async loadLate() {
+    const q = [...LATE_CHARS];
+    const run = async () => {
+      while (q.length) {
+        const id = q.shift();
+        try { await loadCharacter(id); } catch (e) { console.warn('模型缺失，使用程序化替代：', e.message); }
+        getTemplate(id);
+      }
+    };
+    await Promise.all([run(), run(), run()]);
+    this.lateReady = true;
+  }
+
+  // 后台模型未就绪时稍候再继续（网速很慢或直接跳章才会遇到）
+  needLate(then) {
+    if (this.lateReady) return false;
+    $('ld-text').textContent = '请诸邪入阵……';
+    $('loading').classList.remove('hidden');
+    this.late.then(() => { $('loading').classList.add('hidden'); then(); });
+    return true;
   }
 
   buildMenuActors() {
@@ -171,7 +233,7 @@ class Game {
   // 剧情布景：被锁魂链吊在鬼门前的师父魂魄 + 尚未出手的玄阴子
   buildSetPieces() {
     const m = instantiate(getTemplate('master'));
-    m.root.position.set(0, 4.6, -22.5);
+    m.root.position.set(0, 4.9, -18);
     m.root.visible = false;
     m.uber.uRimExtra.value.set(0x3a70ff);
     m.uber.uDissolveColor.value.set(0x9ad0ff);
@@ -180,7 +242,7 @@ class Game {
     const chains = new THREE.Group();
     const cm = new THREE.MeshStandardMaterial({ color: 0x6a6a7a, metalness: 0.9, roughness: 0.3, emissive: 0x2a0a40 });
     for (const [x, y] of [[-6, 14], [6, 14], [-3, 20], [3, 20]]) {
-      const a = new THREE.Vector3(0, 5.4, -22.5), b = new THREE.Vector3(x, y, -36);
+      const a = new THREE.Vector3(0, 5.7, -18), b = new THREE.Vector3(x, y, -36);
       const len = a.distanceTo(b);
       const c = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, len, 6), cm);
       c.position.copy(a).lerp(b, 0.5);
@@ -203,7 +265,7 @@ class Game {
     M.inst.root.visible = v; M.chains.visible = v && mode === 'meditate'; M.mode = mode; M.spirit = spirit;
     if (!v) return;
     M.inst.uber.uDissolve.value = 0;
-    M.inst.root.position.set(0, 4.6, -22.5);
+    M.inst.root.position.set(0, 4.9, -18);
     M.inst.root.rotation.set(0, 0, 0);
     M.inst.uber.uRimExtra.value.set(spirit ? 0x3a70ff : 0x000000);
     for (const mat of M.inst.materials) { mat.transparent = spirit; mat.opacity = spirit ? 0.82 : 1; mat.emissive.set(spirit ? 0x0a1a3a : 0x000000); mat.needsUpdate = true; }
@@ -215,7 +277,7 @@ class Game {
       M.t += dt;
       zeroPose(M.inst.bones);
       poseMaster(M.inst.bones, M.t, M.mode);
-      if (M.mode === 'meditate') M.inst.root.position.y = 4.6 + Math.sin(M.t * 1.2) * 0.12;
+      if (M.mode === 'meditate') M.inst.root.position.y = 4.9 + Math.sin(M.t * 1.2) * 0.12;
       if (M.spirit && Math.random() < dt * 8) this.effects.add.emit(M.inst.root.position.x + (Math.random() - 0.5), M.inst.root.position.y + Math.random() * 1.6, M.inst.root.position.z + (Math.random() - 0.5), 0, 0.5, 0, 0.5, 0.75, 1, 0.12, 1, -0.2, 0.3, 0);
     }
     const Vp = this.villainProp;
@@ -353,8 +415,8 @@ class Game {
   openSettings(from) {
     this.settingsFrom = from;
     const S = this.progress.settings;
-    for (const k of ['master', 'sfx', 'music', 'amb', 'voice', 'sens', 'fov', 'shake']) $('s-' + k).value = S[k];
-    const segs = { 's-quality': 'quality', 's-view': 'view', 's-dmgNums': 'dmgNums', 's-gore': 'gore', 's-subs': 'subs' };
+    for (const k of ['master', 'sfx', 'music', 'amb', 'voice', 'sens', 'fov', 'shake', 'bob']) $('s-' + k).value = S[k] ?? 1;
+    const segs = { 's-quality': 'quality', 's-view': 'view', 's-dmgNums': 'dmgNums', 's-gore': 'gore', 's-subs': 'subs', 's-toggleAim': 'toggleAim' };
     for (const [seg, key] of Object.entries(segs)) {
       const v = typeof S[key] === 'boolean' ? (S[key] ? '1' : '0') : S[key];
       $(seg).querySelectorAll('span').forEach((sp) => sp.classList.toggle('on', sp.dataset.v === v));
@@ -369,6 +431,8 @@ class Game {
     this.player.sensitivity = S.sens;
     this.camera.fov = S.fov;
     this.camera.updateProjectionMatrix();
+    this.player.bobScale = S.bob ?? 1;
+    this.toggleAim = !!S.toggleAim;
     this.hud.showNumbers = S.dmgNums !== false;
     this.effects.gore = S.gore !== false;
     const q = QUALITY[S.quality] ? S.quality : 'high';
@@ -388,6 +452,7 @@ class Game {
   }
 
   openCodex() {
+    if (this.needLate(() => this.openCodex())) return;
     this.state = 'codex';
     this.codex.build();
     const list = $('cx-list');
@@ -441,7 +506,7 @@ class Game {
     this.hud.clearDamageNumbers();
     this.skills.reset(this.progress.data);
     this.weapons.resetRun();
-    this.level = 1; this.xp = 0; this.pendingLevels = 0; this.pendingChest = 0;
+    this.level = 1; this.xp = 0; this.pendingLevels = 0; this.pendingChest = 0; this.pendingWeapon = 0; this.restT = 0;
     this.kills = 0; this.gold = 0; this.runTime = 0; this.chapterIdx = 0;
     this.combo = { n: 0, t: 0 };
     this.run = { headshots: 0, perfect: 0, maxCombo: 0, scrolls: [], bossHit: false, ultKills: 0, ending: null };
@@ -453,7 +518,6 @@ class Game {
     this.enemies.lostCount = 0;
     const up = this.progress.data.up;
     this.player.breathMax = 3.2 + (up.breath || 0) * 0.8;
-    this.player.dashCdMax = 2.2 - (up.dash || 0) * 0.2;
     this.applyStats();
     this.player.reset();
     this.player.hp = this.player.maxHp;
@@ -471,7 +535,7 @@ class Game {
     this.masterProp.inst.root.position.set(1.2, 0, 3);
     this.masterProp.inst.root.rotation.y = -0.6;
     this.priest.setVisible(true);
-    this.cine.play([{ dur: 9999, from: { pos: V3([-2.2, 1.8, 7.8]), look: V3([0.6, 1.45, 3]) }, to: { pos: V3([-1.6, 1.7, 7.0]), look: V3([0.6, 1.45, 3]) } }]);
+    this.cine.play([{ dur: 60, holdEnd: true, from: { pos: V3([-1.3, 1.62, 6.6]), look: V3([0.75, 1.3, 3]) }, to: { pos: V3([-0.8, 1.58, 6.1]), look: V3([0.8, 1.32, 3]) } }]);
     this.effects.keyLight(V3([-0.4, 2.7, 5.6]), 0xffe2c0, 16, 9999, 9);
     $('dlg-skip').classList.remove('hidden');
     this.dialogue.play(SCENES.prologue, {
@@ -494,6 +558,9 @@ class Game {
     this.player.maxHp = Math.round(s.maxHp);
     if (this.player.maxHp > oldMax && this.state === 'playing') this.player.hp += this.player.maxHp - oldMax;
     this.player.hp = Math.min(this.player.hp, this.player.maxHp);
+    this.player.dashMax = s.dashMax;
+    this.player.dashCdMax = (2.2 - (this.progress.data.up.dash || 0) * 0.2) * s.dashCd;
+    this.player.dashCharges = Math.min(this.player.dashCharges, s.dashMax);
     Object.assign(this.weapons.stats, { gunDmg: s.gunDmg, fireRate: s.fireRate, reloadMult: s.reloadMult, crit: s.crit, headMult: s.headMult });
   }
 
@@ -515,6 +582,7 @@ class Game {
   }
 
   beginChapter() {
+    if (this.chapterIdx > 0 && this.needLate(() => { if (this.state === 'story') this.beginChapter(); })) return;
     const ch = this.chapterIdx;
     this.showScreen('none');
     this.hud.show();
@@ -590,6 +658,7 @@ class Game {
     const ch = this.chapterIdx;
     this.state = 'playing';
     this.hud.setCine(false);
+    this.applyView();
     this.player.enabled = true;
     this.player.invuln = 1.0;
     if (this.villainProp) this.villainProp.inst.root.visible = ch === 3;
@@ -610,7 +679,7 @@ class Game {
 
   applyView() {
     const fps = this.view === 'fps';
-    this.weapons.rig.visible = fps;
+    this.weapons.rig.visible = fps && LIVE.includes(this.state);
     this.priest.setVisible(!fps);
     this.enemies.showPlayerBlob = !fps;
     $('crosshair').style.display = '';
@@ -620,8 +689,8 @@ class Game {
     const amt = (frac ? this.player.maxHp * v : v) * (this.diff.heal > 0 ? Math.max(0.5, this.diff.heal) : 0.5);
     this.player.heal(amt);
     if (amt >= 5) {
-      this.effects.heal(this.player.position);
-      this.hud.damageNumber(this.player.position.clone().add(new THREE.Vector3(0, 0.2, 0)), '+' + Math.round(amt), 'heal');
+      if (this.view === 'tps') this.effects.heal(this.player.position);
+      this.hud.healPulse();
     }
   }
 
@@ -632,7 +701,8 @@ class Game {
       this.xp -= xpNeed(this.level);
       this.level++;
       this.pendingLevels++;
-      this.effects.levelUp(this.player.position);
+      Audio.levelUp();
+      this.hud.levelUp(this.level, this.pendingLevels);
     }
   }
 
@@ -641,53 +711,94 @@ class Game {
     this.cardSource = source;
     this.state = 'cards';
     this.player.enabled = false;
-    this.weapons.triggerDown = false;
-    Audio.setMinigunSpin(0);
+    this.releaseInputs();
     this.unlock();
-    $('cd-title').textContent = source === 'relic' ? '过关 · 择一法宝' : source === 'chest' ? '镇尸宝箱' : '道行精进';
-    $('cd-sub').textContent = source === 'relic' ? '祖师显灵，赐下法宝一件' : source === 'chest' ? '箱中灵光三道，择其一' : `道行升至 ${this.level - this.pendingLevels + 1} 重 · 择一道法修习`;
+    const left = this.pendingLevels + this.pendingChest;
+    $('cd-title').textContent = { relic: '过关 · 择一法宝', chest: '镇尸宝箱', weapon: '师门暗格', level: '调息 · 悟道' }[source];
+    $('cd-sub').textContent = { relic: '祖师显灵，赐下法宝一件', chest: '箱中灵光三道，择其一', weapon: '香案下的暗格里，藏着师父的旧兵器', level: left > 1 ? `尚可参悟 ${left} 次` : '邪祟暂退，择一道法修习' }[source];
     $('cd-reroll').textContent = `重掷 (${this.skills.rerolls})`;
     $('cd-reroll').classList.toggle('disabled', this.skills.rerolls <= 0);
-    $('cd-reroll').classList.toggle('hidden', source === 'relic');
-    $('cd-skip').classList.toggle('hidden', source === 'relic');
+    $('cd-reroll').classList.toggle('hidden', source === 'relic' || source === 'weapon');
+    $('cd-skip').classList.toggle('hidden', source === 'relic' || source === 'weapon');
+    const kindName = { art: '道术', passive: '修身', weapon: '兵器', wup: '兵器改良', evo: '道法进阶', relic: '法宝', heal: '丹药', gold: '阳气' };
+    this.renderCards(cards, (c) => ({
+      kind: kindName[c.kind], rar: c.rarityName, icon: c.icon, name: c.name, color: c.color,
+      lvs: c.max ? '◆'.repeat(c.level) + '◇'.repeat(c.max - c.level) : '',
+      desc: c.desc, extra: c.combo ? `连携 · ${c.combo}` : c.sub || '', isNew: c.isNew, cls: 'r-' + c.rarity,
+    }), (c) => this.pickCard(c));
+    Audio.cardHover();
+  }
+
+  renderCards(cards, view, onPick) {
     const row = $('card-row');
     row.innerHTML = '';
-    const kindName = { art: '道术', passive: '修身', weapon: '兵器', wup: '兵器', evo: '进阶', relic: '法宝', heal: '丹药', gold: '阳气' };
     cards.forEach((c, i) => {
+      const v = view(c, i);
       const d = document.createElement('div');
-      d.className = `card r-${c.rarity}`;
-      const max = c.kind === 'art' ? ARTS[c.id].max : c.kind === 'passive' ? PASSIVES[c.id].max : c.kind === 'wup' ? 3 : 0;
-      const lvs = max ? '★'.repeat(c.level) + '☆'.repeat(max - c.level) : '';
-      const isNew = (c.kind === 'art' || c.kind === 'passive') && c.level === 1;
-      d.innerHTML = `${isNew ? '<div class="new">新</div>' : ''}<div class="kind">${kindName[c.kind]}</div><div class="num">${i + 1}</div><div class="rar">${c.rarityName}</div><div class="ic">${c.icon}</div><div class="nm">${c.name}</div><div class="lvs">${lvs}</div><div class="ds">${c.desc}</div>`;
-      d.addEventListener('click', () => this.pickCard(c));
+      d.className = `card ${v.cls || ''}`;
+      if (v.color) d.style.setProperty('--art', v.color);
+      d.innerHTML = `${v.isNew ? '<div class="new">新</div>' : ''}<div class="kind">${v.kind}</div><div class="num">${i + 1}</div><div class="rar">${v.rar || ''}</div><div class="ic">${v.icon}</div><div class="nm">${v.name}</div><div class="lvs">${v.lvs || ''}</div><div class="ds">${v.desc}</div>${v.extra ? `<div class="ex">${v.extra}</div>` : ''}`;
+      d.addEventListener('click', () => onPick(c, i));
       d.addEventListener('mouseenter', () => Audio.cardHover());
       row.appendChild(d);
     });
     this.currentCards = cards;
+    this._onPick = onPick;
     this.showScreen('cards');
-    Audio.levelUp();
+  }
+
+  // 新道术：两个槽位已满，选择换下哪一式
+  chooseSlot(c) {
+    $('cd-title').textContent = `习得 · ${c.name}`;
+    $('cd-sub').textContent = '同时只能掐两道诀，选择替换哪一式';
+    $('cd-reroll').classList.add('hidden');
+    $('cd-skip').classList.add('hidden');
+    const info = this.skills.slotInfo();
+    this.renderCards(info, (q, i) => ({ kind: i === 0 ? '按键 Q' : '按键 E', icon: q.glyph, name: q.name, color: q.color, lvs: '◆'.repeat(q.level) + '◇'.repeat(3 - q.level), desc: `换下「${q.name}」，改为「${c.name}」`, cls: 'r-rare' }),
+      (q, i) => { Audio.cardPick(); this.skills.apply(c, i); this.finishPick(c); });
   }
 
   pickCard(c) {
     if (this.state !== 'cards') return;
     Audio.cardPick();
+    if (c && this.skills.apply(c) === false) { this.chooseSlot(c); return; }
+    this.finishPick(c);
+  }
+
+  finishPick(c) {
+    if (this.state !== 'cards') return;
     if (c) {
-      this.skills.apply(c);
       this.priest.setWeapon(this.weapons.current);
       const label = c.kind === 'evo' ? `进阶 · ${c.name}` : c.kind === 'relic' ? `法宝 · ${c.name}` : `${c.name}${c.level ? ' ' + c.level + ' 重' : ''}`;
       this.hud.feed(`<b style="color:#ffd060">${label}</b>`);
       if (c.kind === 'evo') {
         this.hud.banner(c.name, '道法进阶', 2200);
         this.achv.unlock('evo');
-        if (Object.keys(this.skills.evos).length >= Object.keys(EVOLUTIONS).length) this.achv.unlock('evo4');
+        if (Object.keys(this.skills.evos).length >= 2) this.achv.unlock('evo4');
       }
     }
     const src = this.cardSource;
     if (src === 'level') this.pendingLevels--;
     if (src === 'chest') this.pendingChest--;
+    if (src === 'weapon') this.pendingWeapon = 0;
     if (src === 'relic') { this.afterRelic(); return; }
+    if (this.nextPick()) return;
     this.resumePlay();
+    this.restT = 1.6;
+  }
+
+  // 调息：依次处理待选项；没有可选的返回 false
+  nextPick() {
+    if (this.pendingWeapon > 0) { this.openCards('weapon'); return true; }
+    if (this.pendingChest > 0) { this.openCards('chest'); return true; }
+    if (this.pendingLevels > 0) { this.openCards('level'); return true; }
+    return false;
+  }
+
+  releaseInputs() {
+    this.weapons.releaseTrigger();
+    this.weapons.aimHeld = false;
+    Audio.setMinigunSpin(0);
   }
 
   resumePlay() {
@@ -728,8 +839,7 @@ class Game {
     const ch = this.chapterIdx;
     this.state = 'scene';
     this.player.enabled = false;
-    this.weapons.triggerDown = false;
-    Audio.setMinigunSpin(0);
+    this.releaseInputs();
     this.unlock();
     this.hud.setCine(true);
     this.dialogue.clearBarks();
@@ -863,8 +973,7 @@ class Game {
   endRun(victory) {
     this.state = 'result';
     this.player.enabled = false;
-    this.weapons.triggerDown = false;
-    Audio.setMinigunSpin(0);
+    this.releaseInputs();
     Audio.setLowHp(0);
     Audio.setMuffle(0);
     this.cine.stop(false);
@@ -919,50 +1028,78 @@ class Game {
   hitstop(t) { this.hitstopT = Math.max(this.hitstopT, t); }
   slowmo(scale, dur) { this.timeScale = Math.min(this.timeScale, scale); this.slowT = Math.max(this.slowT, dur); }
 
+  // 准星所指：施法与飞剑共用
+  getAim() {
+    const cam = this.camera;
+    cam.updateMatrixWorld();
+    const origin = cam.getWorldPosition(new THREE.Vector3());
+    const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+    if (this.view === 'tps') origin.addScaledVector(dir, 2.6);
+    const h = this.enemies.raycast(origin, dir, 60), w = this.world.raycast(origin, dir, 60);
+    let point = origin.clone().addScaledVector(dir, 40);
+    if (w) point = w.clone();
+    if (h && (!w || h.point.distanceToSquared(origin) < w.distanceToSquared(origin))) point = h.point.clone();
+    const hand = this.view === 'fps' ? this.weapons.vmToWorld(this.weapons.lh.p.clone().add(new THREE.Vector3(0.02, 0.10, -0.12))) : this.player.position.clone().add(new THREE.Vector3(0, -0.25, 0)).addScaledVector(dir, 0.5);
+    return { origin, dir, point, hand };
+  }
+
   handleShot(origin, dir, def, first) {
-    const hit = this.enemies.raycast(origin, dir, def.range);
+    const S = this.skills.stats, W = this.weapons;
     const wHit = this.world.raycast(origin, dir, def.range);
-    let end = origin.clone().addScaledVector(dir, def.range);
-    if (hit && (!wHit || hit.point.distanceToSquared(origin) < wHit.distanceToSquared(origin))) {
-      end = hit.point;
-      const s = this.skills.stats;
-      const crit = Math.random() < s.crit;
-      const dmg = def.damage * s.gunDmg * (hit.headshot ? def.headMult * s.headMult : 1) * (crit ? 2 : 1);
-      const e = hit.enemy;
-      const info = { type: 'bullet', knock: def.knock, dir, point: hit.point, crit, headshot: hit.headshot };
+    const wn = wHit && this.world.hitNormal ? this.world.hitNormal.clone() : null;
+    const wd = wHit ? wHit.distanceTo(origin) : def.range;
+    let end = wHit || origin.clone().addScaledVector(dir, def.range);
+    const skip = new Set();
+    let left = def.pierce || 1, mult = 1, any = false;
+    while (left-- > 0) {
+      const hit = this.enemies.raycast(origin, dir, wd, skip);
+      if (!hit) break;
+      any = true;
+      skip.add(hit.enemy);
+      const e = hit.enemy, dist = hit.t;
+      const crit = def.forceCrit || Math.random() < S.crit;
+      let dmg = def.damage * this.skills.gunMult * (hit.headshot ? def.headMult * S.headMult : 1) * (crit ? 2 : 1) * mult;
+      if (def.falloff) { const [a, b, m] = def.falloff; dmg *= dist <= a ? 1 : dist >= b ? m : 1 - (1 - m) * (dist - a) / (b - a); }
+      const info = { type: 'bullet', knock: def.knock, dir, point: hit.point, crit, headshot: hit.headshot, weapon: def.id };
+      if (def.incendiary && Math.random() < def.incendiary) { info.burn = 18; info.burnT = 3; }
       const died = this.enemies.damage(e, dmg, info);
       if (info.blocked) {
         this.effects.sparks(hit.point, 10);
         this.hud.hit(false, false, true);
         Audio.swordHit();
-      } else {
-        Audio.hitMarker(hit.headshot);
-        Audio.hitFlesh(hit.point, def.id === 'shotgun' || def.id === 'ak47');
-        this.hud.hit(hit.headshot, died);
-        this.bloodFx(e, hit.point, dir, died);
+        end = hit.point;
+        break;
       }
+      Audio.hitMarker(hit.headshot);
+      Audio.hitFlesh(hit.point, def.id === 'shotgun' || def.id === 'hanyang');
+      this.hud.hit(hit.headshot, died);
+      this.bloodFx(e, hit.point, dir, died);
+      if (hit.headshot && def.headRefund) W.ammo.mag = Math.min(def.mag, W.ammo.mag + def.headRefund);
+      if (hit.headshot && def.headThunder) this.skills._skyBolt(hit.point.clone().setY(0), 90);
       if (died) {
         Audio.killConfirm(hit.headshot);
-        this.hitstop(hit.headshot ? 0.06 : 0.03);
+        this.hitstop(def.bolt ? 0.07 : hit.headshot ? 0.05 : 0.022);
         if (hit.headshot) this.run.headshots++;
+        if (def.killReload && W.ammo.mag < def.mag) W.ammo.mag++;
       }
-    } else if (wHit) {
-      end = wHit;
-      this.effects.sparks(wHit);
-      if (Math.random() < 0.5) this.effects.dust(wHit, 2);
+      // 跳弹
+      if (S.ricochet && Math.random() < S.ricochet) {
+        const near = this.enemies.queryRadius(hit.point, 9).filter((o) => o !== e && o.alive && !o.dying && o.spawnT <= 0)[0];
+        if (near) {
+          const c = this.enemies.center(near, new THREE.Vector3());
+          this.effects.tracer(hit.point, c, 0xffe080, 0.8);
+          this.enemies.damage(near, def.damage * this.skills.gunMult * 0.6, { type: 'bullet', knock: 0.1, dir: c.clone().sub(hit.point).normalize(), point: c });
+          this.bloodFx(near, c, dir, false);
+        }
+      }
+      if (left <= 0) end = hit.point;
+      if (!def.pierceKeep) mult *= 0.8;
     }
+    if (wHit && (!any || (def.pierce || 1) > skip.size)) { this.effects.impact(wHit, wn, first || Math.random() < 0.5); end = wHit; }
     if (first || def.pellets) {
-      const muzzle = this.muzzlePoint(origin, dir);
-      if (!def.pellets || Math.random() < 0.5) this.effects.tracer(muzzle, end, 0xffd8a0, def.id === 'gatling' ? 0.8 : 1);
+      const muzzle = this.view === 'tps' ? this.priest.muzzleWorld() : W.vmToWorld(W.muzzleLocal());
+      if (!def.pellets || Math.random() < 0.55) this.effects.tracer(muzzle, end, 0xffd8a0, def.bolt ? 1.6 : def.id === 'gatling' ? 0.8 : 1);
     }
-  }
-
-  muzzlePoint(origin, dir) {
-    if (this.view === 'tps') return this.priest.muzzleWorld();
-    const vm = this.weapons.viewmodels[this.weapons.current];
-    if (!vm) return origin.clone().addScaledVector(dir, 0.6);
-    const mp = vm.userData.muzzle.clone().applyEuler(vm.rotation).add(vm.position);
-    return mp.applyMatrix4(this.camera.matrixWorld);
   }
 
   bloodFx(e, p, dir, died) {
@@ -976,27 +1113,78 @@ class Game {
     else this.effects.blood(p, 10, dir);
   }
 
-  handleMelee(def) {
-    const fwd = new THREE.Vector3(-Math.sin(this.player.yaw), 0, -Math.cos(this.player.yaw));
-    const feet = new THREE.Vector3(this.player.position.x, 0, this.player.position.z);
+  // 挥剑：扇形判定，可斩落弹幕；第三式收束为重劈
+  handleMelee(def, k = 0) {
+    const P = this.player;
+    const fwd = new THREE.Vector3(-Math.sin(P.yaw), 0, -Math.cos(P.yaw));
+    const feet = new THREE.Vector3(P.position.x, 0, P.position.z);
     this.priest.swingT = 0;
+    const last = k === 2, arc = last ? def.arc * 0.55 : def.arc, range = def.range * (last ? 1.15 : 1), power = last ? 1.7 : 1;
     let n = 0;
-    for (const e of this.enemies.queryRadius(feet, def.range)) {
+    for (const e of this.enemies.queryRadius(feet, range)) {
+      if (e.dying) continue;
       const to = e.root.position.clone().sub(feet).setY(0);
       const d = to.length();
-      if (d > 0.3 && to.normalize().dot(fwd) < Math.cos(def.arc / 2)) continue;
+      if (d > 0.6 && to.normalize().dot(fwd) < Math.cos(arc / 2)) continue;
       const crit = Math.random() < this.skills.stats.crit;
-      const died = this.enemies.damage(e, def.damage * this.skills.stats.gunDmg * (crit ? 2 : 1), { type: 'melee', knock: def.knock, dir: to, crit });
-      this.bloodFx(e, this.enemies.center(e), to, died);
+      const died = this.enemies.damage(e, def.damage * this.skills.gunMult * power * (crit ? 2 : 1), { type: 'melee', knock: def.knock * power, dir: to, crit, stun: last ? 0.5 : 0.15 });
+      this.bloodFx(e, this.enemies.center(e, new THREE.Vector3()), to, died);
+      if (def.leech) P.heal(def.leech * Math.max(0.3, this.diff.heal));
       n++;
     }
-    for (let i = 0; i < 16; i++) {
-      const a = (i / 15 - 0.5) * def.arc;
-      const d = fwd.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), a);
-      const p = feet.clone().addScaledVector(d, 1.6).setY(1.1 + (i / 15) * 0.4);
-      this.effects.add.emit(p.x, p.y, p.z, d.x * 2, 0, d.z * 2, 1, 0.7, 0.45, 0.22, 0.25, 0, 3, -0.5, 0.9);
+    for (const q of this.enemies.projectiles) {
+      if (q.kind !== 'orb' && q.kind !== 'sword') continue;
+      const d = q.obj.position.clone().sub(P.position);
+      if (d.length() < range + 0.6 && d.setY(0).normalize().dot(fwd) > 0.3) { q.life = 0; this.effects.sparks(q.obj.position, 12); n++; }
     }
-    if (n) { Audio.swordHit(); this.hud.hit(false, false); this.addShake(0.1); this.hitstop(0.05); }
+    const tilt = [0.25, -0.2, 1.4][k] || 0.2;
+    const cy = this.camera.position.y - 0.35;
+    const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
+    for (let i = 0; i < 22; i++) {
+      const a = (i / 21 - 0.5) * (last ? 1.6 : def.arc), r = 1.7;
+      const x = Math.sin(a) * Math.cos(tilt), y = Math.sin(a) * Math.sin(tilt);
+      const q = new THREE.Vector3(P.position.x, cy, P.position.z).addScaledVector(fwd, Math.cos(a) * r).addScaledVector(right, x * r);
+      this.effects.add.emit(q.x, q.y + y * r, q.z, fwd.x * 1.5, 0, fwd.z * 1.5, 1, 0.62, 0.36, 0.17, 0.2, 0, 3, -0.4, 0.8);
+    }
+    if (def.wave) this.swordWave(def);
+    if (n) { Audio.swordHit(); this.hud.hit(false, false); this.addShake(last ? 0.2 : 0.08); this.hitstop(last ? 0.08 : 0.045); P.kick(0.006, 0.004 * (k ? -1 : 1)); }
+  }
+
+  // 剑气
+  swordWave(def) {
+    const A = this.getAim(), E = this.enemies, hit = new Set();
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.8, 1.15, 28, 1, Math.PI * 0.15, Math.PI * 0.7), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 1.1, 0.5), transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+    ring.rotation.x = -Math.PI / 2;
+    const g = new THREE.Group();
+    g.add(ring);
+    g.position.copy(A.origin).addScaledVector(A.dir, 1.2);
+    g.position.y -= 0.35;
+    g.rotation.y = this.player.yaw;
+    this.scene.add(g);
+    this.skills.projectiles.push({ obj: g, life: 0.55, update: (pr, dt) => {
+      g.position.addScaledVector(A.dir, dt * 26);
+      ring.material.opacity = pr.life * 1.5;
+      for (const e of E.queryRadius(g.position, 1.0)) {
+        if (hit.has(e) || e.dying) continue;
+        hit.add(e);
+        E.damage(e, def.damage * this.skills.gunMult * 0.6, { type: 'melee', knock: 0.5, dir: A.dir });
+        this.effects.sparks(E.center(e, new THREE.Vector3()), 6);
+      }
+    } });
+  }
+
+  // 桃木剑右键：突进一刺
+  swordLunge() {
+    if (this.lungeCd > 0 || !this.player.enabled) return;
+    this.lungeCd = 1.4;
+    const f = new THREE.Vector3(-Math.sin(this.player.yaw), 0, -Math.cos(this.player.yaw));
+    this.player.impulse(f, 24, 0.16);
+    this.player.invuln = Math.max(this.player.invuln, 0.22);
+    this.weapons.combo = 2; this.weapons.cooldown = 0;
+    this.weapons.pressTrigger();
+    setTimeout(() => this.weapons.releaseTrigger(), 40);
+    this.postfx.zoomBlur(0.3);
+    Audio.dash();
   }
 
   onPlayerHit(dmg, from, kind) {
@@ -1013,14 +1201,18 @@ class Game {
     if (this.player.invuln > 0) return;
     if (this.skills.absorb()) {
       this.effects.shockRing(new THREE.Vector3(this.player.position.x, 0, this.player.position.z), 2, 0xffe080, 0.35);
-      this.hud.damageNumber(this.player.position.clone(), '金光', 'crit');
+      this.postfx.flash(0xffe8a0, 0.16, 5);
+      this.hud.toast('金光护体');
       this.player.invuln = 0.4;
       return;
     }
     const d = dmg * this.skills.stats.armor;
     if (this.player.takeDamage(d)) {
-      this.hurt = 1;
-      this.addShake(0.3 + Math.min(0.4, d / 60));
+      this.hurt = Math.min(1, 0.45 + d / 40);
+      this.addShake(0.22 + Math.min(0.35, d / 70));
+      // 镜头被打歪一下，随即回正
+      const ha = Math.atan2(from.x - this.player.position.x, from.z - this.player.position.z) - this.player.yaw;
+      this.punch.vz += Math.sin(ha) * 1.5; this.punch.vx += Math.cos(ha) * 0.9;
       this.priest.hurt();
       this.hud.damageNumber(this.player.position.clone().add(new THREE.Vector3(0, -0.3, 0)), '-' + Math.round(d), 'player');
       this.hud.damageDir(from, this.camera);
@@ -1077,8 +1269,7 @@ class Game {
     this.dyingT = 0;
     this.priest.die();
     this.player.enabled = false;
-    this.weapons.triggerDown = false;
-    Audio.setMinigunSpin(0);
+    this.releaseInputs();
     Audio.stopMusic(2);
     this.slowmo(0.35, 1.2);
     this.bark(BARKS.death);
@@ -1100,10 +1291,11 @@ class Game {
     this.state = 'cine';
     this.hud.setCine(true);
     this.player.enabled = false;
-    this.weapons.triggerDown = false;
+    this.releaseInputs();
     const P = this.player.position;
     const bp = boss.root.position;
     const dir = new THREE.Vector3(P.x - bp.x, 0, P.z - bp.z).normalize();
+    for (const b of list) b.yaw = b.root.rotation.y = Math.atan2(P.x - b.root.position.x, P.z - b.root.position.z);   // 登场时正对来人
     const side = new THREE.Vector3(-dir.z, 0, dir.x);
     const h = boss.height || 2;
     // 首领此刻还在地下（破土升起中），机位按它站定后的高度取景
@@ -1120,7 +1312,7 @@ class Game {
     this.effects.keyLight(new THREE.Vector3(bp.x, 0, bp.z).addScaledVector(dir, 2.4 + h * 0.5).addScaledVector(side, 1.8).setY(baseY + h * 1.1 + 0.8), keyCol, 26 + h * 8, total + 1, 10 + h * 3);
     this.cine.play([
       { dur: 0.9, to: far, ease: 'out' },
-      { dur: total - 1.8, from: far, to: near, ease: 'linear', fov: (this.camera.fov || 75) * 0.82, fovFrom: this.camera.fov },
+      { dur: total - 1.8, from: far, to: near, ease: 'linear', fov: 38 },
       { dur: 0.9, to: back },
     ], { onDone: () => this.endBossIntro() });
     setTimeout(() => this.cine.titleCard(names, titles, { dur: total - 1.1, kind: 'boss', seal: '首领' }), 450);
@@ -1135,8 +1327,7 @@ class Game {
     this.state = 'cine';
     this.hud.setCine(true);
     this.player.enabled = false;
-    this.weapons.triggerDown = false;
-    Audio.setMinigunSpin(0);
+    this.releaseInputs();
     const c = e.root.position.clone();
     c.y = Math.max(0.8, e.height * 0.45);
     const yaw0 = Math.atan2(this.camera.position.x - c.x, this.camera.position.z - c.z);
@@ -1185,7 +1376,7 @@ class Game {
       this.pickups.dropXp(p, xp);
       this.gold += Math.ceil(e.cfg.xp * (e.elite ? 3 : 1) * comboK);
       this.skills.addUlt((e.boss ? 35 : e.elite ? 6 : 1.4) * (1 + Math.min(0.5, this.combo.n * 0.008)));
-      if (this.skills.stats.lifesteal) this.player.heal(this.skills.stats.lifesteal);
+      this.skills.onKill(e, info);
       if (this.ultWindow > 0) { this.ultKills++; if (this.ultKills >= 30) this.achv.unlock('ult30'); }
       if (this.kills >= 500) this.achv.unlock('kills500');
       if (e.elite) {
@@ -1213,6 +1404,7 @@ class Game {
       void info;
     };
     this.enemies.onDamage = (e, dmg, pos, info) => {
+      if (info.sealed && !this._sealTip) { this._sealTip = true; this.hud.synergy('定身破绽 · 枪伤 +40%'); }
       if (info.dot && dmg < 4) return;
       if (info.immune) { this.hud.damageNumber(pos, '免疫', 'block'); return; }
       if (info.warded) { this.hud.damageNumber(pos, '符护', 'ward'); return; }
@@ -1268,6 +1460,16 @@ class Game {
       this.addShake(0.6);
       if (this.state === 'playing') this.playBossIntro(list);
       void name;
+    };
+    // 一波清完：调息、补弹、回一口气，然后参悟
+    this.director.onRest = (ch, w) => {
+      this.pickups.vacuum();
+      Audio.bell();
+      this.restT = 2.4;
+      this.weapons.refillAll();
+      this.healPlayer(0.12, true);
+      if (ch === 0 && w === 0 && this.weapons.owned.length <= 2) this.pendingWeapon = 1;
+      this.hud.banner('调　息', this.pendingLevels + this.pendingChest + this.pendingWeapon > 0 ? '邪祟暂退 · 参悟道法' : '邪祟暂退', 1900);
     };
     this.director.onHorde = (dirName, pos) => {
       this.hud.banner('尸潮将至', `自${dirName}方涌来`, 2400);
@@ -1350,11 +1552,11 @@ class Game {
     }));
     const S = this.progress.settings;
     const range = (id, key) => $(id).addEventListener('input', (e) => { S[key] = parseFloat(e.target.value); this.applySettings(); });
-    for (const k of ['master', 'sfx', 'music', 'amb', 'voice', 'sens', 'fov', 'shake']) range('s-' + k, k);
-    const segs = { 's-quality': 'quality', 's-view': 'view', 's-dmgNums': 'dmgNums', 's-gore': 'gore', 's-subs': 'subs' };
+    for (const k of ['master', 'sfx', 'music', 'amb', 'voice', 'sens', 'fov', 'shake', 'bob']) range('s-' + k, k);
+    const segs = { 's-quality': 'quality', 's-view': 'view', 's-dmgNums': 'dmgNums', 's-gore': 'gore', 's-subs': 'subs', 's-toggleAim': 'toggleAim' };
     for (const [seg, key] of Object.entries(segs)) {
       $(seg).querySelectorAll('span').forEach((sp) => sp.addEventListener('click', () => {
-        S[key] = (key === 'dmgNums' || key === 'gore' || key === 'subs') ? sp.dataset.v === '1' : sp.dataset.v;
+        S[key] = (key === 'dmgNums' || key === 'gore' || key === 'subs' || key === 'toggleAim') ? sp.dataset.v === '1' : sp.dataset.v;
         $(seg).querySelectorAll('span').forEach((x) => x.classList.toggle('on', x === sp));
         if (key === 'view') this.view = S.view;
         this.applySettings();
@@ -1404,13 +1606,15 @@ class Game {
       if (this.state === 'codex' && e.target.tagName === 'CANVAS') { this.codex.dragging = true; this._dragX = e.clientX; return; }
       if (inScene() && this.dialogue.active && e.target.tagName === 'CANVAS') { this.dialogue.advance(); return; }
       if (this.state !== 'playing' || !this.player.locked) return;
-      if (e.button === 0) this.weapons.triggerDown = true;
-      if (e.button === 2) this.throwFu();
+      if (e.button === 0) this.weapons.pressTrigger();
+      if (e.button === 2) { if (this.weapons.def().melee) this.swordLunge(); else this.weapons.aimHeld = this.toggleAim ? !this.weapons.aimHeld : true; }
+      if (e.button === 1) { e.preventDefault(); this.quickMelee(); }
+      if (e.button === 3 || e.button === 4) { e.preventDefault(); this.tryDash(); }
     });
     document.addEventListener('mousemove', (e) => {
       if (this.state === 'codex' && this.codex.dragging) { this.codex.rotate(e.clientX - this._dragX); this._dragX = e.clientX; }
     });
-    document.addEventListener('mouseup', (e) => { if (e.button === 0) this.weapons.triggerDown = false; this.codex.dragging = false; });
+    document.addEventListener('mouseup', (e) => { if (e.button === 0) this.weapons.releaseTrigger(); if (e.button === 2 && !this.toggleAim) this.weapons.aimHeld = false; this.codex.dragging = false; });
     document.addEventListener('keydown', (e) => {
       if (this.state === 'credits') { if (e.code === 'Escape' || e.code === 'Space' || e.code === 'Enter') this.finishCredits(); return; }
       if (this.dialogue.active && inScene()) {
@@ -1428,7 +1632,7 @@ class Game {
       }
       if (this.state === 'cards') {
         const m = e.code.match(/^Digit([1-4])$/);
-        if (m && this.currentCards[+m[1] - 1]) this.pickCard(this.currentCards[+m[1] - 1]);
+        if (m && this.currentCards[+m[1] - 1]) this._onPick(this.currentCards[+m[1] - 1], +m[1] - 1);
         return;
       }
       if (this.state === 'paused' && e.code === 'Escape') { this.resumePlay(); return; }
@@ -1436,10 +1640,14 @@ class Game {
       if (this.state !== 'playing') return;
       if (e.code === 'Escape' && TEST) this.pause();
       if (e.code === 'KeyR') this.weapons.startReload();
-      if (e.code === 'KeyV') { this.view = this.view === 'fps' ? 'tps' : 'fps'; this.applyView(); }
-      if (e.code === 'KeyQ') this.throwFu();
-      if (e.code === 'KeyE') { if (this.player.dash()) { this.effects.dust(this.player.position.clone().setY(0), 8); this.postfx.zoomBlur(0.35); } }
-      if (e.code === 'KeyF') { if (this.skills.castUlt(this.player)) { this.priest.cast(); this.hud.banner('天师降魔', '五雷轰顶 · 万邪伏诛', 1800); } }
+      if (e.repeat) return;
+      if (e.code === 'KeyT') { this.view = this.view === 'fps' ? 'tps' : 'fps'; this.applyView(); }
+      if (e.code === 'KeyQ') this.castArt(0);
+      if (e.code === 'KeyE') this.castArt(1);
+      if (e.code === 'KeyV') this.quickMelee();
+      if (e.code === 'KeyX') { this.weapons.switchLast(); this.priest.setWeapon(this.weapons.current); }
+      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.tryDash();
+      if (e.code === 'KeyF') this.castUlt();
       const m = e.code.match(/^Digit([1-6])$/);
       if (m) { this.weapons.switchTo(+m[1] - 1); this.priest.setWeapon(this.weapons.current); }
     });
@@ -1452,17 +1660,38 @@ class Game {
 
   pause() {
     this.state = 'paused';
-    this.weapons.triggerDown = false;
-    Audio.setMinigunSpin(0);
+    this.releaseInputs();
     $('pause-info').textContent = `${CHAPTERS[this.chapterIdx].name}　·　难度 ${this.diff.name}　·　${fmt(this.runTime)}`;
     $('pause-build').innerHTML = this.skills.ownedList().map((s) => `<span>${s.icon} ${s.name}${s.level ? ' ' + s.level : ''}</span>`).join('');
     this.showScreen('pause');
   }
 
-  throwFu() {
-    const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
-    const origin = this.view === 'fps' ? this.camera.getWorldPosition(new THREE.Vector3()) : this.player.position.clone().add(new THREE.Vector3(0, -0.2, 0));
-    if (this.skills.throwTalisman(origin, dir)) this.priest.cast();
+  castArt(i) {
+    if (this.weapons.castT >= 0 && this.weapons.castT < 0.55) return;
+    const a = this.skills.castSlot(i, () => this.getAim());
+    if (!a) { this.hud.artDenied(i); Audio.dryFire(); return; }
+    this.weapons.cast(a.kind);
+    this.priest.cast();
+    this.hud.artCast(i);
+  }
+
+  castUlt() {
+    if (!this.skills.castUlt(this.player)) { this.hud.artDenied(2); return; }
+    this.weapons.cast('raise');
+    this.priest.cast();
+    this.hud.banner('天师降魔', '五雷轰顶 · 万邪伏诛', 1800);
+  }
+
+  quickMelee() {
+    if (this.weapons.quickMelee()) this.priest.swingT = 0;
+    else if (this.weapons.def().melee) { this.weapons.pressTrigger(); setTimeout(() => this.weapons.releaseTrigger(), 40); }
+  }
+
+  tryDash() {
+    if (!this.player.dash()) return;
+    this.effects.dust(this.player.position.clone().setY(0.05), 8);
+    this.postfx.zoomBlur(0.28);
+    this.fovKick = 1;
   }
 
   // ================================================================ 主循环
@@ -1522,10 +1751,26 @@ class Game {
       if (playing) Audio.setIntensity(this.director.phase === 'boss' ? 1 : this.director.intensity);
     }
     this.hurt = Math.max(0, this.hurt - rawDt * 2.5);
+    this.weapons.rig.visible = this.view === 'fps' && LIVE.includes(st);
+    this.updateProbes();
+    this.postfx.vm = this.weapons.rig.visible ? this.weapons.syncCamera() : null;
     UBER_SHARED.uMoonView.value.copy(MOON_DIR).transformDirection(this.camera.matrixWorldInverse);
     this.postfx.u.hurt.value = this.hurt * 0.8 + (st === 'playing' && this.player.hp / this.player.maxHp < 0.3 ? 0.25 : 0);
     this.postfx.u.desat.value = st === 'dying' ? Math.min(0.85, this.dyingT) : this.player.holding && st === 'playing' ? 0.35 : 0;
     this.postfx.render(this.scene, this.camera, rawDt);
+  }
+
+  // 灯笼光探针：怪物、道长、枪与手
+  updateProbes() {
+    const L = this.world.level?.probes;
+    if (!L) return;
+    const cam = this.camera, vm = cam.matrixWorldInverse;
+    if (this.weapons.probe) L.sample(cam.position, this.weapons.probe, vm, 1);
+    const one = (inst, h = 1.1) => { if (inst?.uber?.probe && inst.root.visible) L.sample(_pv.copy(inst.root.position).setY(inst.root.position.y + h), inst.uber.probe, vm); };
+    for (const e of this.enemies.list) one(e.inst, e.height * 0.6);
+    one(this.priest.inst); one(this.masterProp?.inst); one(this.villainProp?.inst);
+    for (const a of this.menuActors || []) one(a.inst);
+    for (const d of this.skills.decoyInst) one(d.inst);
   }
 
   tickCinematic(dt, rawDt) {
@@ -1582,10 +1827,12 @@ class Game {
       return;
     }
     this.runTime += dt;
-    const slow = W.def().moveSlow && (W.triggerDown || W.spin > 0.15) ? W.def().moveSlow : 1;
-    P.speedMult = S.moveMult * slow;
+    const slow = W.def().moveSlow ? 1 - (1 - W.def().moveSlow) * Math.max(0.35, W.spin) : 1;
+    P.speedMult = S.moveMult * slow * (1 - W.ads * 0.32);
+    P.firing = W.triggerDown && !W.def().melee && W.reloadK < 0;
+    P.noSprint = W.aimHeld || W.triggerDown || W.reloadK >= 0;
+    this.lungeCd = Math.max(0, this.lungeCd - dt);
     P.update(dt);
-    if (S.regen) P.heal(S.regen * dt * Math.max(0.3, this.diff.heal));
 
     this.placeCamera(dt);
     this.world.focusShadow(P.position.x, P.position.z);
@@ -1593,7 +1840,8 @@ class Game {
     if (this.priest.swingT >= 0) { this.priest.swingT += dt / 0.3; if (this.priest.swingT >= 1) this.priest.swingT = -1; }
     this.priest.update(dt, { pos: P.position, yaw: P.yaw, pitch: P.pitch, vel: P.velocity, running: P.isRunning, swingT: this.priest.swingT ?? -1, dashing: P.dashing });
     W.setMoveState(P.moving, P.isRunning);
-    W.update(dt, true, this.view, () => this.priest.muzzleWorld());
+    W.airborne = !P.onGround;
+    W.update(dt, true, this.view, () => this.priest.muzzleWorld(), P);
     this.skills.update(dt, P);
     this._burning = false;
     this.enemies.update(wdt, P);
@@ -1629,12 +1877,17 @@ class Game {
     if (this.clearTimer > 0) {
       this.clearTimer -= dt;
       if (this.clearTimer <= 0) {
-        if (this.pendingLevels > 0 || this.pendingChest > 0) this.clearTimer = 0.01;
-        else { this.playClearScene(); return; }
+        if (this.nextPick()) { this.clearTimer = 0.01; return; }
+        this.playClearScene();
+        return;
       }
     }
-    if (this.state === 'playing' && this.pendingLevels > 0) this.openCards('level');
-    else if (this.state === 'playing' && this.pendingChest > 0) this.openCards('chest');
+    // 调息：先给两秒喘息，再参悟；选完稍候即开下一波
+    if (this.state === 'playing' && this.director.phase === 'rest') {
+      this.restT -= dt;
+      if (this.restT <= 0 && !this.nextPick()) this.director.next();
+      if (this.state !== 'playing') return;
+    }
 
     // HUD
     const H = this.hud;
@@ -1643,6 +1896,8 @@ class Game {
     let line, prog, obj;
     if (D.endless) { line = `无尽轮回 · 第 ${D.endlessN + 1} 轮`; prog = D.phase === 'wave' ? D.waveT / D.waveDef.dur : 1; obj = '坚守到底'; }
     else if (D.phase === 'boss') { line = '首领现身'; prog = 1; obj = this.chapterIdx === 3 ? '击败玄阴子，救出师父' : '击败首领'; }
+    else if (D.phase === 'mop') { line = `第 ${D.wave + 1} / ${ch.waves.length} 波 · 余孽 ${this.enemies.aliveCount}`; prog = 1; obj = '肃清余孽'; }
+    else if (D.phase === 'rest') { line = '调息'; prog = 1; obj = '拾取阳气，参悟道法'; }
     else if (D.phase === 'cleared') { line = '除祟功成'; prog = 1; obj = '拾取阳气与宝物'; }
     else { line = `第 ${D.wave + 1} / ${ch.waves.length} 波 · ${fmt(Math.max(0, D.waveDef.dur - D.waveT))}`; prog = D.waveT / D.waveDef.dur; obj = ['守住义庄', '护住阿秀，焚尽纸人', '闯过鬼门', '斩断锁魂链'][this.chapterIdx]; }
     H.chapter(D.endless ? '无尽轮回' : ch.name, line, prog);
@@ -1651,10 +1906,11 @@ class Game {
     H.stats(this.kills, this.gold, this.runTime);
     H.hp(P.hp, P.maxHp);
     H.shield(this.skills.shield);
-    H.skills(this.skills.ownedList());
-    H.abilities(this.skills.fuCd, S.fuCd, S.fuCount, this.skills.ult, P.dashCd, P.dashCdMax);
-    H.weapon(W.def(), W.ammo, W.reloading > 0, W.owned, W.current);
-    H.crosshair(W.def().spread * (P.moving ? 1.5 : 1) + W.kick * 0.02);
+    H.skills(this.skills.ownedList().filter((x) => x.kind !== 'art'));
+    H.arts(this.skills.slotInfo(), this.skills.ult, P.dashCharges, P.dashMax, 1 - P.dashRegen / P.dashCdMax);
+    H.pending(this.pendingLevels + this.pendingChest);
+    H.weapon(W.def(), W.ammo, W.reloadK, W.owned, W.current, W.levels);
+    H.crosshair(W.spreadNow(), W.ads, W.def(), this.camera.fov);
     H.updateBosses();
     H.burn(this._burning);
     H.breath(P.breath / P.breathMax, P.holding, P.breathLock > 0);
@@ -1682,40 +1938,90 @@ class Game {
       const d = hit ? Math.max(0.6, pivot.distanceTo(hit) - 0.3) : dist;
       this.camera.position.copy(pivot).addScaledVector(back, d);
       if (this.camera.position.y < 0.3) this.camera.position.y = 0.3;
-    } else {
-      this.camera.position.y += P.bob || 0;
     }
-    if (tr > 0.01) {
-      const t = tr * tr;
-      this.camera.rotation.x += (Math.random() - 0.5) * t * 0.06;
-      this.camera.rotation.y += (Math.random() - 0.5) * t * 0.06;
-      this.camera.rotation.z += (Math.random() - 0.5) * t * 0.03;
+    // 震动：低频噪声而非逐帧随机，有力但不刺眼
+    this.shakeT = (this.shakeT || 0) + dt * 34;
+    if (tr > 0.008) {
+      const t = tr * tr, q = this.shakeT;
+      this.camera.rotation.x += (Math.sin(q * 1.13) + Math.sin(q * 2.31 + 1.7) * 0.6) * t * 0.020;
+      this.camera.rotation.y += (Math.sin(q * 0.97 + 2.1) + Math.sin(q * 2.05 + 0.4) * 0.6) * t * 0.020;
+      this.camera.rotation.z += Math.sin(q * 1.41 + 0.9) * t * 0.016;
     }
-    if (W.recoilKick > 0 && !dying) { P.pitch += W.recoilKick * dt * 6; P.yaw += (W.recoilYaw || 0) * dt * 6; }
+    const K = this.punch;
+    const pdt = Math.min(dt, 0.03);
+    K.vx += (-K.x * 170 - K.vx * 17) * pdt; K.vz += (-K.z * 170 - K.vz * 17) * pdt; K.x += K.vx * pdt; K.z += K.vz * pdt;
+    if (!dying) { this.camera.rotation.x -= K.x; this.camera.rotation.z += K.z; }
+    // 视野：机瞄拉近、冲刺外扩
+    const base = this.progress.settings.fov;
+    this.fovKick = Math.max(0, (this.fovKick || 0) - dt * 3.4);
+    this._runFov = THREE.MathUtils.damp(this._runFov || 0, P.isRunning ? 1 : 0, 8, dt);
+    const zoom = 1 - (1 - (W.def().zoom || 1)) * W.ads;
+    const fov = dying ? base : base * zoom + Math.sin(this.fovKick * Math.PI) * 5 + this._runFov * 3;
+    if (Math.abs(this.camera.fov - fov) > 0.01) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
+    P.aimSens = Math.tan(fov * Math.PI / 360) / Math.tan(base * Math.PI / 360);
+    this.camera.updateMatrixWorld();
   }
 }
 
 window.game = new Game();
+if (TEST) window.CAM = CAM;
 
 // ---------------- 自动化测试钩子（仅 ?test）：快进模拟 + 简易自动战斗
 if (TEST) {
   const g = window.game;
   g._bot = () => {
     const P = g.player;
-    const e = g.enemies.nearest(P.position, 40);
+    const near = g.enemies.nearest(P.position, 5), boss = g.director.phase === 'boss' && g.director.bossList.find((b) => b.alive && !b.dying);
+    const e = boss && !(near && Math.floor(g.runTime) % 4 === 0) ? boss : near || g.enemies.nearest(P.position, 40);
     P.keys = {};
     if (e) {
       const c = g.enemies.center(e);
       const d = c.clone().sub(g.camera.getWorldPosition(new THREE.Vector3()));
       P.yaw = Math.atan2(-d.x, -d.z);
       P.pitch = Math.atan2(d.y, Math.hypot(d.x, d.z));
-      g.weapons.triggerDown = !g.weapons.triggerDown || g.weapons.def().auto;
+      if (!g.weapons.triggerDown) g.weapons.pressTrigger(); else if (!g.weapons.def().auto) g.weapons.releaseTrigger();
       const dist = Math.hypot(d.x, d.z);
       if (dist < 6) P.keys.KeyS = true;
       P.keys[(Math.floor(g.runTime / 3) % 2) ? 'KeyA' : 'KeyD'] = true;
-      if (Math.random() < 0.02) g.throwFu();
+      if (Math.random() < 0.03) g.castArt(Math.random() < 0.5 ? 0 : 1);
       if (g.skills.ultReady) g.skills.castUlt(P);
-    } else g.weapons.triggerDown = false;
+    } else g.weapons.releaseTrigger();
+  };
+  // 直接渲染一帧并存到 .captures/（后台标签页也能用）
+  window.cap = async (name, w = 1280, h = 720, pre = null) => {
+    if (g.camera.aspect !== w / h) { g.renderer.setPixelRatio(1); g.postfx.setPixelRatio(1); g.renderer.setSize(w, h, false); g.postfx.setSize(w, h); g.camera.aspect = w / h; g.camera.updateProjectionMatrix(); }
+    pre?.();
+    g.world.update(0.016, g.camera.position);
+    g.weapons.rig.visible = g.view === 'fps' && LIVE.includes(g.state);
+    g.camera.updateMatrixWorld(); g.updateProbes();
+    g.postfx.vm = g.weapons.rig.visible ? g.weapons.syncCamera() : null;
+    UBER_SHARED.uMoonView.value.copy(MOON_DIR).transformDirection(g.camera.matrixWorldInverse);
+    g.postfx.render(g.scene, g.camera, 0.016);
+    const d = g.renderer.domElement.toDataURL('image/jpeg', 0.88);
+    await fetch('/__cap', { method: 'POST', headers: { 'x-cap-name': name }, body: d });
+    return g.renderer.info.render;
+  };
+  // 同步渲染测 GPU 帧耗时（readPixels 强制等待完成）
+  window.bench = (n = 30) => {
+    const gl = g.renderer.getContext(), px = new Uint8Array(4);
+    const draw = () => { g.camera.updateMatrixWorld(); g.updateProbes(); g.postfx.vm = g.weapons.rig.visible ? g.weapons.syncCamera() : null; g.postfx.render(g.scene, g.camera, 0.016); };
+    for (let i = 0; i < 5; i++) draw();
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const t = performance.now();
+    for (let i = 0; i < n; i++) { draw(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); }
+    const gpu = (performance.now() - t) / n;
+    const t2 = performance.now();
+    for (let i = 0; i < n; i++) g.tickGame(1 / 60, 1 / 60);
+    const cpu = (performance.now() - t2) / n;
+    g.renderer.info.autoReset = false; g.renderer.info.reset(); draw();
+    const r = { ...g.renderer.info.render }; g.renderer.info.autoReset = true;
+    return { frameMs: +gpu.toFixed(2), logicMs: +cpu.toFixed(2), calls: r.calls, tris: r.triangles, alive: g.enemies.aliveCount, px: g.renderer.domElement.width + 'x' + g.renderer.domElement.height };
+  };
+  // 不渲染地推进主循环（过场、对白、结局）
+  window.step = (sec) => {
+    const gd = g.clock.getDelta, r = g.postfx.render;
+    g.clock.getDelta = () => 1 / 30; g.postfx.render = () => {};
+    try { for (let i = 0; i < sec * 30; i++) g.tick(); } finally { g.clock.getDelta = gd; g.postfx.render = r; }
   };
   window.sim = (sec, bot = true, god = false) => {
     const n = Math.round(sec * 30);
@@ -1723,7 +2029,7 @@ if (TEST) {
       if (god) g.player.hp = g.player.maxHp;
       if (g.state === 'playing') { if (bot) g._bot(); g.tickGame(1 / 30, 1 / 30); }
       else if (g.state === 'dying') g.tickGame(1 / 30, 1 / 30);
-      else if (g.state === 'cards') g.pickCard(g.currentCards[0]);
+      else if (g.state === 'cards') { const k = Math.floor(Math.random() * g.currentCards.length); g._onPick(g.currentCards[k], k); }
       else if (g.state === 'story') g.beginChapter();
       else if (g.state === 'cine') g.cine.stop();
       else if (g.state === 'scene') g.dialogue.skip();
